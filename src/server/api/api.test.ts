@@ -302,6 +302,170 @@ describe("read-only API (DB)", () => {
     expect((await stockGET(get(`/stock?sku=SYNXU-${stamp}`, key))).status).toBe(404);
   });
 
+  it("a tester by its name; an order shipped outside the CRM shows Shopify's parcel (tracking with the e-mail)", async () => {
+    const tsku = `SYN-TST-${stamp}`;
+    await g.db.product.create({
+      data: { accountId: g.accountId, sku: tsku, name: "Synthetic Parfum 100 ml TESTER" },
+    });
+    const t = (await (await stockGET(get(`/stock?sku=${tsku}`, key))).json()) as {
+      items: { is_tester: boolean }[];
+    };
+    expect(t.items[0]!.is_tester).toBe(true);
+    const cyr = `SYN-TSC-${stamp}`;
+    await g.db.product.create({
+      data: { accountId: g.accountId, sku: cyr, name: "Синтетичен парфюм 50 мл ТЕСТЕР" },
+    });
+    const neg = `SYN-TSN-${stamp}`;
+    await g.db.product.create({
+      data: { accountId: g.accountId, sku: neg, name: "Synthetic Contester 50 ml" },
+    });
+    const testerOf = async (x: string) =>
+      ((await (await stockGET(get(`/stock?sku=${x}`, key))).json()) as { items: { is_tester: boolean }[] })
+        .items[0]!.is_tester;
+    expect(await testerOf(cyr)).toBe(true);
+    expect(await testerOf(neg)).toBe(false);
+
+    await g.db.order.create({
+      data: {
+        accountId: g.accountId,
+        source: "SHOPIFY",
+        storeId: g.store.id,
+        companyId: g.company.id,
+        number: `#SYX${stamp}`,
+        status: "FULFILLED_EXTERNALLY",
+        email: "outside@example.com",
+        currency: "EUR",
+        subtotal: 10,
+        total: 10,
+        paymentMethod: "PREPAID",
+        placedAt: new Date("2026-10-01T10:00:00Z"),
+        raw: {
+          fulfillments: [
+            {
+              id: "gid://shopify/Fulfillment/1",
+              status: "SUCCESS",
+              trackingInfo: [{ number: "SYNTRACK9", company: "DPD" }],
+            },
+            {
+              id: "gid://shopify/Fulfillment/2",
+              status: "CANCELLED",
+              trackingInfo: [{ number: "SYNOLD", company: "DPD" }],
+            },
+          ],
+        },
+      },
+    });
+    const at = (q: string) =>
+      orderGET(get(`/orders/SYX${stamp}${q}`, key), { params: Promise.resolve({ number: `SYX${stamp}` }) });
+    const plain = (await (await at("")).json()) as Record<string, unknown>;
+    expect(plain).toMatchObject({
+      status: "shipped",
+      shipments: [{ source: "shopify", status: "shipped", carrier: "DPD", tracking_numbers: [] }],
+    });
+    expect(JSON.stringify(plain)).not.toContain("SYNTRACK9");
+    expect(await (await at("?email=outside@example.com")).json()).toMatchObject({
+      verified: true,
+      shipments: [{ source: "shopify", tracking_numbers: ["SYNTRACK9"] }],
+    });
+    expect((await at("?email=wrong@example.com")).status).toBe(404);
+
+    // The CRM's OWN Shopify fulfillment of a shipment the warehouse cancelled since: never shown as a parcel.
+    const own = await g.db.order.create({
+      data: {
+        accountId: g.accountId,
+        source: "SHOPIFY",
+        storeId: g.store.id,
+        companyId: g.company.id,
+        number: `#SYO${stamp}`,
+        status: "BLOCKED",
+        email: "own@example.com",
+        currency: "EUR",
+        subtotal: 10,
+        total: 10,
+        paymentMethod: "COD",
+        placedAt: new Date("2026-11-20T10:00:00Z"),
+        raw: {
+          fulfillments: [
+            {
+              id: "gid://shopify/Fulfillment/OWN1",
+              status: "SUCCESS",
+              trackingInfo: [{ number: "SYNOWN", company: "DPD" }],
+            },
+          ],
+        },
+      },
+    });
+    const cancelled = await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: own.id,
+        connectionId: g.connection.id,
+        externalId: `SYO-${stamp}`,
+        status: "CANCELLED",
+      },
+    });
+    await g.db.shopifyWriteBack.create({
+      data: {
+        accountId: g.accountId,
+        storeId: g.store.id,
+        orderId: own.id,
+        fulfillmentId: cancelled.id,
+        kind: "FULFIL",
+        value: "",
+        status: "SENT",
+        shopifyFulfillmentGid: "gid://shopify/Fulfillment/OWN1",
+      },
+    });
+    const ownRes = await orderGET(get(`/orders/SYO${stamp}?email=own@example.com`, key), {
+      params: Promise.resolve({ number: `SYO${stamp}` }),
+    });
+    expect(await ownRes.json()).toMatchObject({ shipments: [] });
+
+    // A live CRM shipment: only the warehouse's parcel (never Shopify's on top).
+    await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: (await g.db.order.findFirstOrThrow({ where: { number: `#SYX${stamp}` } })).id,
+        connectionId: g.connection.id,
+        externalId: `SYX-${stamp}`,
+        status: "SHIPPED",
+        trackingNumbers: ["SYNWH1"],
+        shippedAt: new Date(),
+      },
+    });
+    const both = (await (await at("?email=outside@example.com")).json()) as {
+      shipments: { source: string }[];
+    };
+    expect(both.shipments.map((x) => x.source)).toEqual(["warehouse"]);
+  });
+
+  it("a stored order from before the tracking field (no trackingInfo): carrier null, no tracking, no crash", async () => {
+    await g.db.order.create({
+      data: {
+        accountId: g.accountId,
+        source: "SHOPIFY",
+        storeId: g.store.id,
+        companyId: g.company.id,
+        number: `#SYV${stamp}`,
+        status: "FULFILLED_EXTERNALLY",
+        email: "old@example.com",
+        currency: "EUR",
+        subtotal: 10,
+        total: 10,
+        paymentMethod: "PREPAID",
+        placedAt: new Date("2026-09-01T10:00:00Z"),
+        raw: { fulfillments: [{ id: "gid://shopify/Fulfillment/OLD1", status: "SUCCESS" }] },
+      },
+    });
+    const r = await orderGET(get(`/orders/SYV${stamp}?email=old@example.com`, key), {
+      params: Promise.resolve({ number: `SYV${stamp}` }),
+    });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({
+      shipments: [{ source: "shopify", carrier: null, tracking_numbers: [] }],
+    });
+  });
+
   it("tracking numbers only with the matching e-mail (the postcode alone is not enough)", async () => {
     const o = await g.db.order.findFirstOrThrow({ where: { number: `#SYN${stamp}` } });
     const f = await g.db.fulfillment.create({

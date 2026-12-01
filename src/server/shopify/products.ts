@@ -46,7 +46,13 @@ export function stripSkuPrefix(
 }
 
 /** `lineId`: the product line of the store's company (P5-00); looked up when not given. */
-type StoreForSync = { id: string; skuPrefix: string | null; lineId?: string | null };
+type StoreForSync = {
+  id: string;
+  skuPrefix: string | null;
+  lineId?: string | null;
+  /** The store's own names (`name`, `shopName`), never taken as a brand; looked up when not given. */
+  ownNames?: string[];
+};
 type Tx = Parameters<Parameters<typeof withAccountTransaction>[1]>[0];
 
 /** Automatic match: SKU without the store prefix equals exactly one master SKU (case-insensitive). */
@@ -102,6 +108,40 @@ export async function upsertVariant(accountId: string, store: StoreForSync, v: S
           data: { accountId, storeId: store.id, shopifyVariantGid: v.id, ...data, ...(match ?? {}) },
         });
     // Automatic match only fills lines that have no product yet.
+    // The brand of the linked master from Shopify's vendor (owner 2026-12-01: the support API showed none): only where
+    // it is empty (never overwritten), only from a link a person made / confirmed or an exact SKU match, and never the
+    // shop's own name (Shopify puts it there when the merchant leaves Vendor empty). Audited.
+    const vendor = v.product.vendor?.trim().slice(0, 100);
+    if (link.productId && vendor && ["manual", "created", "sku"].includes(link.matchMethod ?? "")) {
+      let ownNames = store.ownNames;
+      if (!ownNames) {
+        const x = await tx.store.findUnique({
+          where: { id: store.id },
+          select: { name: true, shopName: true },
+        });
+        ownNames = [x?.name, x?.shopName].filter((n): n is string => !!n);
+      }
+      const own = ownNames.some((n) => n.trim().toLowerCase() === vendor.toLowerCase());
+      if (!own) {
+        const set = await tx.product.updateMany({
+          where: { accountId, id: link.productId, brand: null },
+          data: { brand: vendor },
+        });
+        if (set.count)
+          // Inside the transaction: a rollback leaves no audit of a brand that was never set.
+          await tx.auditLog.create({
+            data: {
+              accountId,
+              userId: null,
+              action: "product.brand_from_shopify",
+              entityType: "Product",
+              entityId: link.productId,
+              before: { brand: null },
+              after: { brand: vendor, storeId: store.id },
+            },
+          });
+      }
+    }
     if (match)
       await tx.orderLine.updateMany({
         where: { variantLinkId: link.id, productId: null, productChoice: { is: null } },
@@ -116,6 +156,7 @@ export async function syncStoreProducts(accountId: string, store: StoreForSync, 
   store = {
     ...store,
     lineId: store.lineId !== undefined ? store.lineId : await storeLineId(accountId, store.id),
+    ownNames: store.ownNames ?? (await storeOwnNames(accountId, store.id)),
   };
   let after: string | null = null;
   const counts = { variants: 0, matched: 0 };
@@ -136,6 +177,14 @@ export async function syncStoreProducts(accountId: string, store: StoreForSync, 
   // Names may have changed (or a SKU now names another product): re-check this store's links, batched.
   await refreshSuspiciousLinksSafe(accountId, { variants: { storeId: store.id } }, "shopify_products");
   return counts;
+}
+
+async function storeOwnNames(accountId: string, storeId: string) {
+  const s = await accountDb(accountId).store.findUnique({
+    where: { id: storeId },
+    select: { name: true, shopName: true },
+  });
+  return [s?.name, s?.shopName].filter((n): n is string => !!n);
 }
 
 async function storeLineId(accountId: string, storeId: string) {

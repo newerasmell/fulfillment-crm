@@ -162,7 +162,7 @@ export function openApiDocument(baseUrl: string) {
             brand: { type: ["string", "null"] },
             size_ml: { type: ["number", "null"], description: "From the product name (e.g. '100 ml')." },
             type: { type: ["string", "null"], description: "EDP, EDT, PARFUM, EXTRAIT, ELIXIR, EDC …" },
-            is_tester: { type: "boolean" },
+            is_tester: { type: "boolean", description: "Marked a tester, or the name says TESTER / ТЕСТЕР." },
             on_hand: { type: "integer", description: "Physically at the warehouses (their last report)." },
             reserved: {
               type: "integer",
@@ -266,8 +266,14 @@ export function openApiDocument(baseUrl: string) {
               type: "array",
               items: {
                 type: "object",
+                required: ["source", "status", "tracking_numbers"],
                 properties: {
-                  warehouse: { type: "string" },
+                  source: {
+                    type: "string",
+                    enum: ["warehouse", "shopify"],
+                    description: "shopify = shipped outside the CRM (Shopify's own fulfillment).",
+                  },
+                  warehouse: { type: ["string", "null"] },
                   status: {
                     type: "string",
                     enum: [
@@ -290,7 +296,7 @@ export function openApiDocument(baseUrl: string) {
             verified: {
               type: "boolean",
               description:
-                "true when email or zip was sent and matched; tracking numbers are only given then.",
+                "true when email was sent and matched; tracking numbers are only given then (zip alone never unlocks them).",
             },
             other_orders_with_this_number: { type: "integer" },
             updated_at: { type: "string", format: "date-time" },

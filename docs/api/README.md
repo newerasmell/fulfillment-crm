@@ -36,7 +36,9 @@ Each item:
 
 | field | meaning |
 | --- | --- |
-| `sku`, `barcode`, `name`, `brand`, `is_tester` | the CRM product |
+| `sku`, `barcode`, `name` | the CRM product |
+| `brand` | the product's brand; filled from the Shopify product's Vendor on the product sync — only an empty brand, never the shop's own name, only from a confirmed / exact-SKU link |
+| `is_tester` | the product is marked a tester, or its name says "TESTER" / "ТЕСТЕР" |
 | `size_ml`, `type` | from the product (type field, else the name: EDP / EDT / PARFUM / EXTRAIT / ELIXIR / EDC; size from "100 ml") — `null` when not stated |
 | `on_hand` | physically at the warehouses (their last report) |
 | `reserved` | what is there but may not be sold = `on_hand − available` (held for orders not yet inside the warehouse's numbers, units a warehouse could not give, units the warehouse itself holds). Per warehouse: the CRM's own hold there |
@@ -59,7 +61,9 @@ For the bot: say "back in stock" only when `available > 0`; when `restock_status
 unlocks tracking. Without the e-mail, `tracking_numbers` is empty; the status, lines and parcels' state still come.**
 
 `order_number`, `status`, `store`, `placed_at`, `items[]` (`sku`, `name`, `qty`, `allocation`, `expected_ship_date`),
-`shipments[]` (live parcels only: `warehouse`, `status`, `carrier`, `tracking_numbers`, `shipped_at`, `delivered_at`),
+`shipments[]` (live parcels only: `source`, `warehouse`, `status`, `carrier`, `tracking_numbers`, `shipped_at`,
+`delivered_at` — `source: "shopify"` for an order shipped outside the CRM: Shopify's own fulfillment, no warehouse,
+no dates; never a fulfillment the CRM itself wrote),
 `updated_at`. When the number repeats across stores, the most recent (matching) order is returned and
 `other_orders_with_this_number` says how many others exist.
 
@@ -78,3 +82,9 @@ HTTP Request node → Authentication: *Generic Credential Type* → *Header Auth
 `Bearer <key>` (stored in n8n's credentials, never in the workflow). URL e.g.
 `https://<host>/api/v1/stock?sku={{ $json.sku }}`. Treat `404` as "not in the CRM", `429` as "retry after
 `Retry-After` seconds".
+
+## Order history
+
+The CRM holds the orders it imported from Shopify (since each store was connected). Older ones answer `404` until
+they are imported: Магазини → the store → **Внеси стари поръчки** (N days back, read-only from Shopify). Orders
+already fulfilled in Shopify come in as shipped outside the CRM (no work); still-open ones enter the usual queues.

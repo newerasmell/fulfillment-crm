@@ -876,6 +876,24 @@ describe("Shopify import (DB)", () => {
     });
     const r = await upsertVariant(accountId, await store(), variant());
     expect(r.matched).toBe(true);
+    const brandOf = async () =>
+      (await accountDb(accountId).product.findUniqueOrThrow({ where: { id: product.id } })).brand;
+    // The fixture's vendor is the shop's own name (Shopify's default when Vendor is empty): never a brand.
+    expect(await brandOf()).toBeNull();
+    const withVendor = (vendor: string) => variant({ product: { ...variant().product, vendor } });
+    await upsertVariant(accountId, await store(), withVendor("   "));
+    expect(await brandOf()).toBeNull();
+    // A real vendor fills the empty brand; a brand already there is never overwritten.
+    await upsertVariant(accountId, await store(), withVendor("Synthetic Brand"));
+    expect(await brandOf()).toBe("Synthetic Brand");
+    const audits = () =>
+      accountDb(accountId).auditLog.count({
+        where: { action: "product.brand_from_shopify", entityId: product.id },
+      });
+    expect(await audits()).toBe(1);
+    await upsertVariant(accountId, await store(), withVendor("Other"));
+    expect(await brandOf()).toBe("Synthetic Brand");
+    expect(await audits()).toBe(1);
     const line = await accountDb(accountId).orderLine.findFirstOrThrow({
       where: { variantLinkId: r.linkId },
     });
@@ -890,6 +908,33 @@ describe("Shopify import (DB)", () => {
     expect(
       (await accountDb(accountId).storeVariantLink.findUniqueOrThrow({ where: { id: r.linkId } })).productId,
     ).toBe(product.id);
+  });
+
+  it("brand: a link nobody confirmed (suggestion / import) never fills it", async () => {
+    const product = await accountDb(accountId).product.create({
+      data: { accountId, sku: "SUGG-1", name: "Suggested" },
+    });
+    const v = variant({
+      id: "gid://shopify/ProductVariant/41",
+      sku: "XX-NO-MATCH",
+      product: { ...variant().product, vendor: "Synthetic Brand" },
+    });
+    const r = await upsertVariant(accountId, await store(), v);
+    for (const matchMethod of ["suggestion", "import"]) {
+      await accountDb(accountId).storeVariantLink.update({
+        where: { id: r.linkId },
+        data: { productId: product.id, matchMethod },
+      });
+      await upsertVariant(accountId, await store(), v);
+      expect(
+        (await accountDb(accountId).product.findUniqueOrThrow({ where: { id: product.id } })).brand,
+      ).toBeNull();
+    }
+    expect(
+      await accountDb(accountId).auditLog.count({
+        where: { action: "product.brand_from_shopify", entityId: product.id },
+      }),
+    ).toBe(0);
   });
 
   it("matching queue: link by master SKU or create the master product from the variant", async () => {
