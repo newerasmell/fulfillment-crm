@@ -1,0 +1,80 @@
+# Read-only API (stock and order status)
+
+For outside tools that must **read** CRM data, first of all the support AI bot (Gorgias + n8n Cloud). Nothing is
+written through this API, and no answer carries customer data (name, address, phone, e-mail, payment).
+
+- **Base URL:** `https://<your CRM host>/api/v1` (production: the Render web service URL).
+- **OpenAPI 3.1:** `GET /api/v1/openapi.json` (public, describes the API only).
+- **Auth:** `Authorization: Bearer <key>` or `X-API-Key: <key>`. Keys are created and revoked in the CRM:
+  Настройки → **API ключове** (OWNER / ADMIN). A key is shown once at creation; only its SHA-256 is stored. Each key
+  has its scopes: `stock:read`, `orders:read`. Revoking works at once.
+- **Limits:** 120 requests per minute per key (`429` + `Retry-After` above that); 30 failed logins per minute per
+  client IP (the address Render's proxy saw, as the CRM login reads it: `TRUSTED_PROXY_HOPS`, default 1 — confirm it
+  once against the web log's "login request" line; then `429` for a minute). A live key is never blocked by its
+  address's failures (a shared n8n Cloud address); any other key from that address gets `429` without a lookup. Counted in the web process's memory (one instance): the
+  counters restart with a deploy. Answers are JSON, UTF-8, never cached.
+- **Exact lookups:** SKUs and order numbers are matched exactly (case-insensitive); `%` and `_` are plain characters,
+  never wildcards. Order numbers may contain letters, digits and `- . _ /` (`#` in front is optional).
+- **Errors:** `{"error": "...", "message": "..."}` with `400` (bad parameters), `401` (missing / unknown / revoked
+  key), `403` (key without this scope), `404` (no product / order), `429` (limit), `500`.
+
+## Stock
+
+`GET /stock?sku=<SKU>` · `GET /stock?barcode=<EAN>` · `GET /stock?q=<words>` (exactly one) → `{"items": [...]}`
+
+`POST /stock/batch` with `{"skus": ["...", "..."]}` (1–50) → `{"items": [{"requested", "found", "items": [...]}]}`
+
+Matching:
+
+- `sku`: our SKU **or** the Shopify variant SKU of any of the stores, with or without the store's SKU prefix. The CRM
+  already links every Shopify variant to its product (Продукти → links), so the SKU from a Shopify order works as is
+  — no separate mapping table is needed. Each item lists its linked Shopify SKUs in `shopify_skus`.
+- `barcode`: our EANs, the Shopify variant barcode, the warehouse's EAN.
+- `q`: every word must appear in the name or SKU (e.g. `Dior Sauvage 100`), at most 20 results.
+
+Each item:
+
+| field | meaning |
+| --- | --- |
+| `sku`, `barcode`, `name`, `brand`, `is_tester` | the CRM product |
+| `size_ml`, `type` | from the product (type field, else the name: EDP / EDT / PARFUM / EXTRAIT / ELIXIR / EDC; size from "100 ml") — `null` when not stated |
+| `on_hand` | physically at the warehouses (their last report) |
+| `reserved` | what is there but may not be sold = `on_hand − available` (held for orders not yet inside the warehouse's numbers, units a warehouse could not give, units the warehouse itself holds). Per warehouse: the CRM's own hold there |
+| `available` | free to sell = min(warehouse free, on_hand − reserved), never below 0 — the number the CRM pushes to Shopify |
+| `incoming` | open deliveries to a warehouse still expected: `[{"qty", "eta"}]` (`eta` null when unknown) |
+| `restock_status` | `discontinued` (archived in the CRM) › `in_stock` (available > 0) › `expected` (a delivery is on its way) › `not_expected` |
+| `warehouses` | per warehouse: `name`, `on_hand`, `reserved`, `available`, `updated_at` |
+| `updated_at` | the newest warehouse stock report behind the numbers |
+
+For the bot: say "back in stock" only when `available > 0`; when `restock_status` is `expected`, quote `incoming[].eta`
+(or "a delivery is on its way" when it is null); `not_expected` / `discontinued` mean no restock is known.
+
+## Order status
+
+`GET /orders/{number}` — the number as in Shopify (`1-GR10578`, `HR2808`, `SK7689`; `#` optional). Optional check:
+`?email=<order e-mail>` or `?zip=<delivery postcode>` — compared on the server, never returned; a mismatch is a `404`.
+
+**Shopify numbers run in sequence, so tracking numbers are only returned with the matching `email`
+(`"verified": true`); a postcode covers a whole town and is easy to guess, so `zip` narrows the order but never
+unlocks tracking. Without the e-mail, `tracking_numbers` is empty; the status, lines and parcels' state still come.**
+
+`order_number`, `status`, `store`, `placed_at`, `items[]` (`sku`, `name`, `qty`, `allocation`, `expected_ship_date`),
+`shipments[]` (live parcels only: `warehouse`, `status`, `carrier`, `tracking_numbers`, `shipped_at`, `delivered_at`),
+`updated_at`. When the number repeats across stores, the most recent (matching) order is returned and
+`other_orders_with_this_number` says how many others exist.
+
+`status` (public set, never the CRM's internal names): `processing` (with us, being checked / prepared),
+`awaiting_stock`, `at_warehouse`, `packing`, `shipped`, `delivered`, `returning`, `returned`, `cancelled`,
+`on_hold` (held — a person looks at it).
+
+`allocation` per line: `cancelled` · `shipped` (left the warehouse) · `picked` (the warehouse is processing it) ·
+`reserved` (at the warehouse, or with us and reserved) · `awaiting_stock` (this line waits for stock —
+„Липсващи артикули“) · `on_hold` · `unknown` (the warehouse's status is not known). `expected_ship_date` is `null`: no
+warehouse gives a date before dispatch.
+
+## n8n
+
+HTTP Request node → Authentication: *Generic Credential Type* → *Header Auth*: name `Authorization`, value
+`Bearer <key>` (stored in n8n's credentials, never in the workflow). URL e.g.
+`https://<host>/api/v1/stock?sku={{ $json.sku }}`. Treat `404` as "not in the CRM", `429` as "retry after
+`Retry-After` seconds".

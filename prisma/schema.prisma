@@ -259,6 +259,7 @@ model Account {
   warehouseCaseMessages     WarehouseCaseMessage[]
   skuIncidents              SkuIncident[]
   orderComments             OrderComment[]
+  apiKeys                ApiKey[]
   memberStorePreferences    MemberStorePreference[]
 }
 
@@ -3110,4 +3111,27 @@ model MemberStorePreference {
 
   @@unique([accountId, id])
   @@unique([accountId, userId])
+}
+
+/// Read-only API keys for outside readers (owner request 2026-12-01: the support bot in Gorgias / n8n reads stock and
+/// order status). Only the SHA-256 of the key is stored; the key is shown once, at creation. Revoked keys stay as history.
+model ApiKey {
+  id          String    @id @default(cuid())
+  accountId   String
+  name        String
+  /// First characters of the key, to recognise it in the list (never enough to use it).
+  prefix      String
+  keyHash     String    @unique
+  /// What the key may read: "stock:read", "orders:read".
+  scopes      String[]
+  createdById String?
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  revokedById String?
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, id])
+  @@index([accountId])
 }

@@ -659,6 +659,11 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
 - 2026-11-24 „Провери задачите“ closes the sweep's order-state tasks (submit failed, blocked, unknown, stuck) as soon as
   the order left that state. Attaching a manual shipment finds the manual order's live shipment when its ManualShipment
   has no shipment id; an order cancelled in the CRM is final and refused.
+- 2026-12-01 Read-only API for the support bot (Gorgias / n8n), docs/api/README.md: `GET /api/v1/stock` (sku / barcode /
+  q), `POST /api/v1/stock/batch` (≤ 50), `GET /api/v1/orders/{number}`, `GET /api/v1/openapi.json`. Keys: new table
+  ApiKey (migration 20261201090000, RLS; only the SHA-256 stored; scopes stock:read / orders:read; shown once,
+  revoked at once; audited), managed in Настройки → API ключове (OWNER / ADMIN). 120 req/min per key (in memory, one
+  web instance). Stock numbers = the stock board's (reservations + blocked units); no customer data in any answer.
 - 2026-11-26 Product Excel import into euShipments also takes euShipments' own import file (owner: "it imports in
   their cabinet, ours refuses it"): name, barcode, length/width/height (cm), weight (kg), reference number (= SKU;
   the connection's prefix is stripped so an existing master is found), description ignored; cm / kg converted to

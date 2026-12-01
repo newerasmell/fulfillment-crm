@@ -213,4 +213,36 @@ test("stock board, inbound from picker + upload, Shopify inventory preview and d
   await page.reload();
   await expect(page.getByTestId("activation-item")).toHaveCount(1);
   await page.screenshot({ path: "docs/screens/p5-inventory-activate.png", fullPage: true });
+
+  // Read-only API for the support bot (owner request 2026-12-01): a key is created here, shown once, and reads stock.
+  await page.goto("/settings/api-keys");
+  const create = page.getByRole("form", { name: "Създай ключ" });
+  await create.getByRole("textbox", { name: "Име" }).fill("Synthetic bot");
+  await create.getByRole("button", { name: "Създай ключ" }).click();
+  const apiKey = (await page.getByTestId("api-key-value").textContent())!.trim();
+  expect(apiKey).toMatch(/^crm_ro_/);
+  await page.reload();
+  await expect(page.getByTestId("api-key-value")).toHaveCount(0); // never shown again
+  await expect(page.getByTestId("api-key-row").filter({ hasText: "Synthetic bot" })).toBeVisible();
+  const ok = await page.request.get("/api/v1/stock?sku=STK-FAST", {
+    headers: { authorization: `Bearer ${apiKey}` },
+  });
+  expect(ok.status()).toBe(200);
+  const body = (await ok.json()) as {
+    items: { sku: string; on_hand: number; available: number; restock_status: string }[];
+  };
+  expect(body.items[0]).toMatchObject({ sku: "STK-FAST", restock_status: "in_stock" });
+  expect(body.items[0]!.available).toBeGreaterThan(0);
+  expect((await page.request.get("/api/v1/stock?sku=STK-FAST")).status()).toBe(401);
+  // Revoked: stops at once.
+  await page
+    .getByTestId("api-key-row")
+    .filter({ hasText: "Synthetic bot" })
+    .getByRole("button", { name: "Отнеми" })
+    .click();
+  await page.getByRole("button", { name: "Да, отнеми" }).click();
+  await expect(page.getByTestId("api-key-row").filter({ hasText: "Synthetic bot" })).toContainText("Отнет");
+  const revoked = await page.request.get("/api/v1/stock?sku=STK-FAST", { headers: { "x-api-key": apiKey } });
+  expect(revoked.status()).toBe(401);
+  expect((await page.request.get("/api/v1/openapi.json")).status()).toBe(200);
 });
