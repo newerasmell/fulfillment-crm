@@ -44,7 +44,8 @@
     "missingStock": "Missing items",
     "stuckAtWarehouse": "Stuck at warehouse",
     "warehouseEmails": "Warehouse emails",
-    "myStores": "My stores"
+    "myStores": "My stores",
+    "apiKeys": "API keys"
   },
   "mode": {
     "READ_ONLY": "Read only",
@@ -4393,5 +4394,37 @@
     "save": "Save",
     "saved": "Saved: {n} stores.",
     "failed": "Failed — try again."
+  },
+  "apiKeys": {
+    "title": "API keys",
+    "intro": "Read-only keys for outside tools (e.g. the support AI bot in Gorgias / n8n): stock and order status. Nothing is written; no customer data in the answers. A key is shown once — enter it straight into the tool's secure field.",
+    "docs": "API description (OpenAPI):",
+    "empty": "No keys yet.",
+    "name": "Name",
+    "namePlaceholder": "e.g. Gorgias AI bot (n8n)",
+    "key": "Key",
+    "scopes": "Access",
+    "created": "Created",
+    "lastUsed": "Last used",
+    "create": "Create key",
+    "onceTitle": "Copy the key now — it is shown only once.",
+    "onceHint": "Paste it into the tool's secure field (not into chat or e-mail). If it is lost, create a new one and revoke the old one.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "hide": "Hide",
+    "revoke": "Revoke",
+    "revokeConfirm": "Yes, revoke",
+    "cancel": "Cancel",
+    "revokePrompt": "Key \"{name}\" stops working at once. Continue?",
+    "revokedAt": "Revoked {when}",
+    "scope": {
+      "stock_read": "Stock",
+      "orders_read": "Orders"
+    },
+    "error": {
+      "invalid": "Enter a name (at least 2 characters) and pick at least one access.",
+      "forbidden": "You may not do this.",
+      "revoke": "The key could not be revoked — reload the page and try again."
+    }
   }
 }
