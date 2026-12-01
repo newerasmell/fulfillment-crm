@@ -659,6 +659,9 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
 - 2026-11-24 „Провери задачите“ closes the sweep's order-state tasks (submit failed, blocked, unknown, stuck) as soon as
   the order left that state. Attaching a manual shipment finds the manual order's live shipment when its ManualShipment
   has no shipment id; an order cancelled in the CRM is final and refused.
+- 2026-12-01 API feedback from the bot's team: `is_tester` also from the name ("TESTER"); `brand` filled from the
+  Shopify product's Vendor on the product sync (empty only); an order shipped outside the CRM shows Shopify's own
+  parcel (`source: "shopify"`, tracking with the e-mail). The order query now reads the fulfillments' trackingInfo.
 - 2026-12-01 Read-only API for the support bot (Gorgias / n8n), docs/api/README.md: `GET /api/v1/stock` (sku / barcode /
   q), `POST /api/v1/stock/batch` (≤ 50), `GET /api/v1/orders/{number}`, `GET /api/v1/openapi.json`. Keys: new table
   ApiKey (migration 20261201090000, RLS; only the SHA-256 stored; scopes stock:read / orders:read; shown once,

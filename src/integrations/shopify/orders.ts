@@ -10,6 +10,8 @@ const MONEY = `shopMoney { amount currencyCode } presentmentMoney { amount curre
  * Page sizes are bounded by Shopify's 1000-point single-query cost cap (connections cost first × node cost).
  * Lines beyond the first page are fetched with ORDER_LINES_QUERY. The cost test keeps these honest.
  */
+// Query cost (query-cost.test.ts): OrdersPage at this size estimates ~942 of the 1000 cap since the fulfillments'
+// trackingInfo were added (2026-12-01) — any further field inside fulfillments or line items needs a smaller page.
 export const ORDERS_PAGE_SIZE = 10;
 export const ORDER_LINES_FIRST = 5;
 /** Fulfillments read per order (a full page means "maybe more": treated as unknown, see lib/shopify-fulfillments). */
@@ -44,7 +46,7 @@ export const ORDER_FIELDS = /* GraphQL */ `
     presentmentCurrencyCode
     displayFinancialStatus
     displayFulfillmentStatus
-    fulfillments(first: ${ORDER_FULFILLMENTS_FIRST}) { id status }
+    fulfillments(first: ${ORDER_FULFILLMENTS_FIRST}) { id status trackingInfo { number company } }
     paymentGatewayNames
     subtotalPriceSet { ${MONEY} }
     totalPriceSet { ${MONEY} }
@@ -154,7 +156,18 @@ export const ShopifyOrder = z.object({
   displayFinancialStatus: z.string().nullish(),
   displayFulfillmentStatus: z.string(),
   /** The order's Shopify fulfillments (status SUCCESS / CANCELLED / ERROR / FAILURE; unknown values kept raw). */
-  fulfillments: z.array(z.object({ id: z.string(), status: z.string() })).nullish(),
+  fulfillments: z
+    .array(
+      z.object({
+        id: z.string(),
+        status: z.string(),
+        /** Tracking on the Shopify fulfillment (e.g. an order shipped outside the CRM). */
+        trackingInfo: z
+          .array(z.object({ number: z.string().nullish(), company: z.string().nullish() }))
+          .nullish(),
+      }),
+    )
+    .nullish(),
   paymentGatewayNames: z.array(z.string()),
   subtotalPriceSet: Money.nullish(),
   totalPriceSet: Money,

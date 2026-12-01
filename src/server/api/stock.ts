@@ -247,7 +247,8 @@ export async function stockFor(accountId: string, productIds: string[]) {
       name: p.name,
       brand: p.brand,
       ...productFacts(p),
-      is_tester: p.isTester,
+      // The flag, or the name says so ("… 100 ml TESTER"): a tester is never sold as the original.
+      is_tester: p.isTester || /(^|[^\p{L}])(tester|тестер)([^\p{L}]|$)/iu.test(p.name),
       on_hand: sum("on_hand"),
       // Not the sum of the warehouses' reservations: an order not routed yet is held at each warehouse that has the
       // product, so adding them would count it several times. Overall: what is there but may not be sold.
