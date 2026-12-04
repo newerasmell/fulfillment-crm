@@ -53,7 +53,10 @@ export default async function JobsPage() {
               <tbody>
                 {rows.map((j) => (
                   <tr key={j.id}>
-                    <td className={`${tdCls} font-mono text-[13px]`}>{j.sourceQueue ?? "—"}</td>
+                    <td className={`${tdCls} font-mono text-[13px]`}>
+                      {j.sourceQueue ?? "—"}
+                      {j.detail && <span className="text-muted"> · {j.detail}</span>}
+                    </td>
                     <td className={`${tdCls} font-mono text-[13px] whitespace-nowrap`}>
                       {format.dateTime(j.createdOn, { dateStyle: "short", timeStyle: "medium" })}
                     </td>

@@ -95,7 +95,8 @@ function diffField(
       out.push({
         ...base,
         kind: "enum_removed",
-        severity: side === "request" ? "breaking" : "additive",
+        // A documented status code gone from a Postman codes table may be one our client branches on (impact.ts).
+        severity: side === "request" || field.startsWith("codes:") ? "breaking" : "additive",
         before: removed,
       });
     if (!a.enum !== !b.enum)

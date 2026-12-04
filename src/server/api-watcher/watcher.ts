@@ -6,7 +6,8 @@ import { logger } from "@/lib/logger";
 import { scrubText } from "@/lib/scrub";
 import { systemDb } from "@/server/db/client";
 import { buildUpgradeBrief } from "./brief";
-import { diffSpecs, type SpecDiff } from "./diff";
+import { diffSpecs, type SpecChange, type SpecDiff } from "./diff";
+import { assessImpact, type Impact, type ToleratedReason } from "./impact";
 import { normaliseDocument, type NormalisedSpec } from "./normalise";
 import { ALERT_KINDS, demoteVendorConnections, raiseAlertEverywhere } from "./safety";
 import { SPEC_SOURCES, type SpecSource } from "./sources";
@@ -14,9 +15,10 @@ import { SPEC_SOURCES, type SpecSource } from "./sources";
 /**
  * P9-01: the daily vendor spec watcher (SPEC §8). Per source: fetch → Zod-check the envelope → normalise →
  * hash → compare with the last ApiSpecVersion. A new hash stores a new version with its structured diff and
- * upgrade brief, alerts every account's admins, and — on a breaking change — drops that vendor's CANARY/LIVE
- * connections to DRY_RUN. Fetch failures are counted per source and alerted once after FAILURE_ALERT_AFTER days
- * in a row. Spec documents are public; no credentials are used.
+ * upgrade brief, alerts every account's admins, and — on a breaking change to an endpoint and field our
+ * adapters actually call and read (impact.ts) — drops that vendor's CANARY/LIVE connections to DRY_RUN. Fetch
+ * failures are counted per source and alerted once after FAILURE_ALERT_AFTER days in a row. Spec documents are
+ * public; no credentials are used.
  *
  * Baseline: the first run seeds it from the committed raw copy our adapters were written against
  * (source.rawFile, part of the deployed build) and diffs the first live fetch against it, so a change made
@@ -125,17 +127,31 @@ async function markSource(id: string, ok: boolean, error?: string) {
 /** Demotion + alert for a stored change; idempotent, then marks the version applied. */
 async function applyVersion(source: SpecSource, versionId: string, stored: StoredDiff): Promise<number> {
   const { breaking, additive, info } = stored.counts;
+  // Only a breaking change on something we call and read drops connections (impact.ts); the rest is alerted.
+  let impact: Impact;
+  try {
+    impact = assessImpact(source.vendor, stored.changes);
+  } catch (err) {
+    // Never let the filter stop the watcher: every breaking change then counts as affecting us.
+    logger.error({ vendor: source.vendor, err: (err as Error).message }, "spec impact check failed");
+    impact = { blocking: stored.changes.filter((c) => c.severity === "breaking"), tolerated: [] };
+  }
+  const affecting = impact.blocking.length;
   let demoted = 0;
-  if (breaking > 0) {
+  if (affecting > 0) {
     demoted = (
-      await demoteVendorConnections(source.vendor, `${source.label} API spec changed (${breaking} breaking)`)
+      await demoteVendorConnections(
+        source.vendor,
+        `${source.label} API spec changed (${affecting} breaking for our integration)`,
+      )
     ).length;
   }
+  const ours = breaking ? ` (${affecting ? `${affecting} affect us` : "none affect us"})` : "";
   await raiseAlertEverywhere({
     kind: ALERT_KINDS.specChange,
-    severity: breaking ? "CRITICAL" : additive ? "WARNING" : "INFO",
-    title: `${source.label} API changed: ${breaking} breaking, ${additive} additive, ${info} informational`,
-    body: stored.brief,
+    severity: affecting ? "CRITICAL" : breaking || additive ? "WARNING" : "INFO",
+    title: `${source.label} API changed: ${breaking} breaking${ours}, ${additive} additive, ${info} informational`,
+    body: `${impactSummary(impact)}${stored.brief}`,
     entityType: "ApiSpecVersion",
     entityId: versionId,
   });
@@ -144,6 +160,39 @@ async function applyVersion(source: SpecSource, versionId: string, stored: Store
     data: { diff: { ...stored, applied: true } as unknown as Prisma.InputJsonValue },
   });
   return demoted;
+}
+
+/** Lines per list in the alert summary, so the upgrade brief below it is never cut off. */
+const SUMMARY_MAX = 50;
+
+const TOLERATED_TEXT: Record<ToleratedReason, string> = {
+  not_used: "an endpoint we do not call",
+  error_response: "an error status or body our code does not branch on",
+  not_read: "a field we do not read",
+  schema_accepts: "our schema already accepts the new shape",
+};
+
+const changeLabel = (c: SpecChange) => [c.endpoint, c.side, c.field, c.kind].filter(Boolean).join(" · ");
+
+/** Which breaking changes affect us and why the others do not — placed above the upgrade brief. */
+export function impactSummary(impact: Impact): string {
+  if (!impact.blocking.length && !impact.tolerated.length) return "";
+  const lines: string[] = [];
+  if (impact.blocking.length) {
+    lines.push("Affects our integration (connections dropped to DRY_RUN):");
+    for (const c of impact.blocking.slice(0, SUMMARY_MAX)) lines.push(`- ${changeLabel(c)}`);
+    if (impact.blocking.length > SUMMARY_MAX) lines.push(`- … +${impact.blocking.length - SUMMARY_MAX} more`);
+  } else {
+    lines.push("No breaking change affects our integration — connection modes were not changed.");
+  }
+  if (impact.tolerated.length) {
+    lines.push("", "Breaking in the documentation, no effect on us:");
+    for (const t of impact.tolerated.slice(0, SUMMARY_MAX))
+      lines.push(`- ${changeLabel(t.change)} — ${TOLERATED_TEXT[t.reason]}`);
+    if (impact.tolerated.length > SUMMARY_MAX)
+      lines.push(`- … +${impact.tolerated.length - SUMMARY_MAX} more`);
+  }
+  return `${lines.join("\n")}\n\n`;
 }
 
 const latestVersion = (vendor: string) =>

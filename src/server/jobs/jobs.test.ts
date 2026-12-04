@@ -112,6 +112,29 @@ describe("dead-letter view", () => {
   });
 });
 
+describe("dead-letter error text", () => {
+  it("shows the failed job's own error and what it was about (the dead-letter copy has no output)", async () => {
+    const { listDeadLetters } = await import("./dead-letters");
+    const boss = createBoss({ worker: true });
+    boss.on("error", () => undefined);
+    await boss.start();
+    await ensureQueues(boss, []);
+    const name = "test.deadLetterSource";
+    await boss.createQueue(name, { deadLetter: DEAD_LETTER_QUEUE, retryLimit: 0 });
+    const id = await boss.send(name, { accountId: "acc-DL", resource: "orders" });
+    const [job] = await boss.fetch(name);
+    expect(job?.id).toBe(id);
+    await boss.fail(name, id!, { message: "Transaction already closed: synthetic" });
+    const [row] = await listDeadLetters(boss, "acc-DL");
+    expect(row).toMatchObject({
+      sourceQueue: name,
+      detail: "orders",
+      error: "Transaction already closed: synthetic",
+    });
+    await boss.stop({ graceful: false });
+  });
+});
+
 describe("store job deduplication (stately queues)", () => {
   it("a second sync for the same store is not queued while one is waiting", async () => {
     const { enqueueShopify } = await import("@/server/shopify/jobs");

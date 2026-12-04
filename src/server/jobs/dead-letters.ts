@@ -1,9 +1,12 @@
 import type { PgBoss } from "pg-boss";
+import { scrubText } from "@/lib/scrub";
 import { DEAD_LETTER_QUEUE } from "./queues";
 
 export interface DeadLetterView {
   id: string;
   sourceQueue: string | null;
+  /** What the job was about (e.g. the FHB sync resource), when its payload says. */
+  detail: string | null;
   createdOn: Date;
   retryCount: number;
   error: string;
@@ -11,8 +14,14 @@ export interface DeadLetterView {
 
 function errorText(output: unknown) {
   if (output && typeof output === "object" && "message" in output)
-    return String((output as { message: unknown }).message);
-  return output ? JSON.stringify(output).slice(0, 500) : "";
+    return scrubText(String((output as { message: unknown }).message)).slice(0, 500);
+  return output ? scrubText(JSON.stringify(output)).slice(0, 500) : "";
+}
+
+function detailOf(data: unknown) {
+  if (!data || typeof data !== "object") return null;
+  const r = (data as { resource?: unknown }).resource;
+  return typeof r === "string" ? r.slice(0, 40) : null;
 }
 
 /**
@@ -32,7 +41,9 @@ export async function listDeadLetters(
       sourceQueue: j.sourceName,
       createdOn: j.createdOn,
       retryCount: j.retryCount,
-      error: errorText(j.output),
+      detail: detailOf(j.data),
+      // The failure is recorded on the original job (sourceOutput); the dead-letter copy itself has no output.
+      error: errorText(j.sourceOutput ?? j.output),
     }))
     .reverse();
 }
