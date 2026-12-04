@@ -14,6 +14,7 @@ import {
   retryFulfillItem,
   runFulfillBatch,
   setShipmentCarrier,
+  startDryRunBacklog,
   type BatchView,
   type CanaryView,
 } from "@/server/fulfill";
@@ -46,6 +47,17 @@ export async function startFulfillAction(orderIds: string[]): Promise<{ batchId:
   const ctx = await requireAccountContext();
   try {
     const batch = await createFulfillBatch(actorFrom(ctx), Ids.parse(orderIds));
+    return { batchId: batch.id };
+  } catch (err) {
+    return toError(err);
+  }
+}
+
+/** "Изпрати N чакащи поръчки": the orders recorded in DRY_RUN for this connection, as one fulfil batch. */
+export async function startDryRunBacklogAction(connectionId: string): Promise<{ batchId: string } | Fail> {
+  const ctx = await requireAccountContext();
+  try {
+    const batch = await startDryRunBacklog(actorFrom(ctx), Id.parse(connectionId));
     return { batchId: batch.id };
   } catch (err) {
     return toError(err);

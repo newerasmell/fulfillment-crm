@@ -9,11 +9,13 @@ import {
   canaryView,
   confirmFulfillCanary,
   createFulfillBatch,
+  dryRunBacklogCount,
   fulfillOrder,
   getFulfillBatch,
   retryFulfillItem,
   runFulfillBatch,
   STALE_RUNNING_MS,
+  startDryRunBacklog,
 } from "./index";
 
 // FHB POST /order has no test flag: every send would be a real order. Nothing is sent here (the outbox sender
@@ -410,5 +412,43 @@ describe("Fulfill at FHB (P4-06)", () => {
       code: "not_found",
     });
     expect(await counts(order.id)).toEqual({ fulfillments: 0, requests: 0 });
+  });
+
+  it("DRY_RUN backlog: offered only in CANARY / LIVE; one click batches them and re-arms the same request", async () => {
+    const { order } = await approved();
+    await setMode("DRY_RUN");
+    const first = await fulfillOrder(g.owner, order.id);
+    expect(first).toMatchObject({ status: "QUEUED" });
+    await sys().outboundRequest.update({
+      where: { id: first.requestId! },
+      data: { status: "DRY_RUN_RECORDED" },
+    });
+    // Still DRY_RUN: nothing to offer, and the action refuses.
+    expect(await dryRunBacklogCount(g.owner, fhbId)).toBe(0);
+    await expect(startDryRunBacklog(g.owner, fhbId)).rejects.toMatchObject({
+      code: "connection_not_sending",
+    });
+
+    await setMode("LIVE");
+    expect(await dryRunBacklogCount(g.owner, fhbId)).toBeGreaterThanOrEqual(1);
+    // A member limited to other companies sees none of them.
+    const restricted: ScopedActor = { ...operator, companyScope: ["another-company"] };
+    expect(await dryRunBacklogCount(restricted, fhbId)).toBe(0);
+    // Only an actor who may fulfil can start it.
+    await expect(startDryRunBacklog({ ...g.owner, role: "VIEWER" }, fhbId)).rejects.toThrow();
+
+    // A double click: two batches, still one shipment and one request (the re-arm is conditional).
+    const twice = await startDryRunBacklog(g.owner, fhbId);
+    const batch = await startDryRunBacklog(g.owner, fhbId);
+    await runFulfillBatch(g.owner, twice.id, 200);
+    const items = await sys().fulfillBatchItem.findMany({
+      where: { batchId: batch.id },
+      select: { orderId: true },
+    });
+    expect(items.map((i) => i.orderId)).toContain(order.id);
+    await runFulfillBatch(g.owner, batch.id, 200);
+    expect(await requestOf(order.id)).toMatchObject({ id: first.requestId, status: "PENDING" });
+    expect(await counts(order.id)).toEqual({ fulfillments: 1, requests: 1 });
+    expect(await dryRunBacklogCount(g.owner, fhbId)).toBe(0);
   });
 });
