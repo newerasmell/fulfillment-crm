@@ -1119,6 +1119,89 @@ describe("FHB stock receipts", () => {
 });
 
 describe("status apply", () => {
+  it.each(["CANCELLED", "SUBMIT_FAILED"] as const)(
+    "a %s shipment the warehouse still reports never reactivates or moves the order while another is active (2026-11-29)",
+    async (closed) => {
+      const s = await setup("LIVE");
+      const { request, fulfillment } = await submitFhbOrder(s.owner, {
+        orderId: s.order.id,
+        connectionId: s.connection.id,
+        acknowledgeWarnings: true,
+      });
+      await processOutbound(
+        request.id,
+        fakeFhb({ "POST /order": [() => json(orderView({ id: "TST-1001", status: "pending" }))] }).resolve,
+      );
+      // The first shipment was closed in the CRM, and the order went out again as a second shipment.
+      await systemDb().fulfillment.update({ where: { id: fulfillment.id }, data: { status: closed } });
+      const second = await systemDb().fulfillment.create({
+        data: {
+          accountId: s.account.id,
+          orderId: s.order.id,
+          connectionId: s.connection.id,
+          externalId: "TST-1001-2",
+          status: "QUEUED",
+        },
+      });
+      const orderBefore = (await systemDb().order.findUniqueOrThrow({ where: { id: s.order.id } })).status;
+      const { FhbOrderView } = await import("@/integrations/fhb-v3/schemas");
+      const late = FhbOrderView.parse(orderView({ id: "TST-1001", status: "sent" }));
+      await applyFhbOrderView(s.account.id, s.connection.id, late, "test");
+      const f = await systemDb().fulfillment.findUniqueOrThrow({ where: { id: fulfillment.id } });
+      expect(f).toMatchObject({ status: closed, rawStatus: "sent" });
+      expect((await systemDb().fulfillment.findUniqueOrThrow({ where: { id: second.id } })).status).toBe(
+        "QUEUED",
+      );
+      expect((await systemDb().order.findUniqueOrThrow({ where: { id: s.order.id } })).status).toBe(
+        orderBefore,
+      );
+      const alerts = await systemDb().alert.findMany({
+        where: { accountId: s.account.id, kind: "fhb_closed_shipment_active", entityId: fulfillment.id },
+      });
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toMatchObject({ severity: "CRITICAL", isTask: true });
+      expect(alerts[0]!.title).toContain("TST-1001");
+
+      // Through the orders sync: the page goes through, nothing throws.
+      const { upsertFhbOrders } = await import("./sync");
+      await systemDb().fulfillment.update({ where: { id: fulfillment.id }, data: { rawStatus: "pending" } });
+      await expect(
+        upsertFhbOrders({ accountId: s.account.id, connectionId: s.connection.id, now: new Date() }, [late], {
+          source: "sync.orders",
+        }),
+      ).resolves.toMatchObject({ applied: 1, failed: 0 });
+      expect((await systemDb().fulfillment.findUniqueOrThrow({ where: { id: fulfillment.id } })).status).toBe(
+        closed,
+      );
+      const count = (kind: string) => systemDb().alert.count({ where: { accountId: s.account.id, kind } });
+      expect(await count("fhb_closed_shipment_active")).toBe(1); // the second pass adds none
+
+      // The person cancels the duplicate in ZOE (as the task says): FHB returns it as STORNO, and as the storno
+      // carrier. The order belongs to the active shipment: it moves nowhere, and nobody is asked to re-send it.
+      for (const view of [
+        orderView({ id: "TST-1001#STORNO#X1", status: "rejected" }),
+        { ...orderView({ id: "TST-1001", status: "sent" }), parcel_service: "STORNO OBJEDNAVKY" },
+      ]) {
+        await applyFhbOrderView(s.account.id, s.connection.id, FhbOrderView.parse(view), "test");
+        expect((await systemDb().order.findUniqueOrThrow({ where: { id: s.order.id } })).status).toBe(
+          orderBefore,
+        );
+      }
+      expect(await count("fhb_order_cancelled_in_zoe")).toBe(0);
+      expect(await count("fhb_order_rejected")).toBe(0); // a STORNO comes back as "rejected"
+      // The timeline shows what the shipment IS; what the warehouse said is in the payload.
+      const sent = await systemDb().fulfillmentEvent.findFirstOrThrow({
+        where: { fulfillmentId: fulfillment.id, rawStatus: "sent", source: "fhb:test" },
+        orderBy: { occurredAt: "asc" },
+      });
+      expect(sent.status).toBe(closed);
+      expect(sent.payload).toMatchObject({ vendorStatus: "SHIPPED" });
+      expect((await systemDb().fulfillment.findUniqueOrThrow({ where: { id: second.id } })).status).toBe(
+        "QUEUED",
+      );
+    },
+  );
+
   it("the order follows its FHB shipment through the pipeline: QUEUED on submit, forward only after", async () => {
     const s = await setup("LIVE");
     const { request } = await submitFhbOrder(s.owner, {

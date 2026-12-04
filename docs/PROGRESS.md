@@ -727,6 +727,37 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   our schema accepts. The rest is a WARNING with "none affect us" in the title and a reason per change above the
   upgrade brief. Also: „Системни задачи“ dead letters now show the failed job's own error (pg-boss keeps it on the
   source job; the page read the empty copy) and the FHB sync resource; a time-dependent FHB test pinned to its dates.
+- 2026-12-04 FHB orders / rma sync of one connection failed every run since 2026-11-28 (dead letters: the DB guard
+  `crm_two_active_shipments`): the warehouse still reported an active status for a shipment the CRM had already
+  closed (SUBMIT_FAILED / CANCELLED) while the order had another active shipment, and the update tried to reactivate
+  it. Now a shipment the CRM closed while the order has another active one never moves the order, whatever FHB
+  says about it (also STORNO, after a person cancelled the duplicate in ZOE); an active status keeps it closed (raw
+  status recorded, vendor status in the event payload) and raises, in the same transaction, a CRITICAL task
+  `fhb_closed_shipment_active` to check ZOE for a duplicate order. One shipment that cannot be applied no longer
+  stops the page: a CRITICAL task `fhb_apply_failed`, the rest goes on. Database outages and deadlocks still fail
+  the job (retried); 5 failures on one page fail it as well (a bug of ours, reported by the watchdog); an rma page
+  with a failure does not advance lastOkAt (its window reads from there, so the return is read again); a manual
+  single-order refresh reports the failure.
+- 2026-12-04 Self-healing, layer 1 (no AI; owner: a stopped sync or queued orders blocked work for hours while
+  nobody was online). (a) Sync watchdog `ops.syncWatchdog` every 15 min (src/server/ops/sync-watchdog.ts): for every
+  enabled FHB / euShipments connection with credentials, a periodic read sync with no success for 2 h is queued
+  again (GET/list only; not when it ran in the last 30 min or fails on credentials). Still stale at 2.5 h → ONE
+  CRITICAL alert per connection (`sync.stale`): the syncs, since when and the error CODE only (the title reaches the
+  phone; vendor text stays in the body). The worker sends it at once. The open alert's text follows the outage; a
+  sync that stops later replaces it with a new alert (paged again); it closes itself (auto_resolve note) when every
+  sync is fresh and reopens instead of paging if it breaks again within the hour; nothing pages during 45 min after
+  a worker restart; syncs whose alert a person closed stay silent until they recover. euShipments: watched once the
+  connection ever worked; a failing connection test (which stops every poll) is the reason and is re-tested every
+  30 min. FHB sync database errors now record the Prisma code and table (`db_error:P2028:Order`). Stuck pg-boss jobs
+  need nothing extra: the supervisor fails an ACTIVE job after its expiry (≤ 1 h), well before 2 h. Known gap: the
+  watchdog runs in the worker, so a worker that is down entirely is not reported by it (layer 2: an outside check).
+  Decision: these alert titles are Bulgarian (the owner reads them on the phone). (b) „Системни задачи“ shows the
+  stopped syncs and, per channel (telegram / email), this group's last notification sent and a current failure (a
+  Telegram token quoted in an error is masked, also when stored); „Изпрати пробно известие“ creates a CRITICAL test
+  alert (audited, at most one a minute) that the worker sends within 10 min. (c) A warehouse in CANARY / LIVE with
+  QUEUED orders whose create request was recorded in DRY_RUN shows „Изпрати N чакащи поръчки“: one normal fulfil
+  batch (checks run again, the same request is re-armed under the current mode — a double click still gives one
+  shipment and one request).
 
 ## Open questions
 See SPEC.md §11.
