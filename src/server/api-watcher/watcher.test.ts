@@ -119,6 +119,8 @@ describe("spec watcher (DB)", () => {
         entityId: versions[1]!.id,
       });
       expect(a!.body).toContain("Upgrade brief");
+      expect(a!.body).toContain("Affects our integration (connections dropped to DRY_RUN):");
+      expect(a!.title).toContain("affect us");
     }
     const modes = await systemDb().fulfillmentConnection.findMany({
       where: { id: { in: [liveConn, readOnlyConn, joyConn] } },
@@ -156,6 +158,35 @@ describe("spec watcher (DB)", () => {
       r.filter((x) => x.entityId === out.versionId),
     );
     expect(a?.severity).toBe("WARNING");
+    const c = await systemDb().fulfillmentConnection.findUniqueOrThrow({ where: { id: liveConn } });
+    expect(c.liveMode).toBe("LIVE");
+  });
+
+  it("a breaking change only on an endpoint we never call is a WARNING and changes no mode", async () => {
+    await accountDb(accountA).fulfillmentConnection.update({
+      where: { id: liveConn },
+      data: { liveMode: "LIVE" },
+    });
+    const withUnused = (keep: boolean) => {
+      const doc = syntheticOpenApi({ changed: true }) as { paths: Record<string, unknown> };
+      if (keep)
+        doc.paths["/product/archive"] = {
+          get: { summary: "Archive", responses: { "204": { description: "Archived" } } },
+        };
+      return doc;
+    };
+    await runSpecWatch({ fetchImpl: fakeFetch({ [FHB.url]: withUnused(true) }), sources: [FHB] });
+    const [out] = await runSpecWatch({
+      fetchImpl: fakeFetch({ [FHB.url]: withUnused(false) }),
+      sources: [FHB],
+    });
+    if (out?.outcome !== "changed") throw new Error("expected change");
+    expect(out.diff.counts.breaking).toBe(1);
+    expect(out.demoted).toBe(0);
+    const [a] = (await alerts(accountA, ALERT_KINDS.specChange)).filter((x) => x.entityId === out.versionId);
+    expect(a?.severity).toBe("WARNING");
+    expect(a?.title).toContain("none affect us");
+    expect(a?.body).toContain("an endpoint we do not call");
     const c = await systemDb().fulfillmentConnection.findUniqueOrThrow({ where: { id: liveConn } });
     expect(c.liveMode).toBe("LIVE");
   });

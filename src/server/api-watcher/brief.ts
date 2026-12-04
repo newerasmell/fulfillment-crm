@@ -109,7 +109,7 @@ export function buildUpgradeBrief({ source, diff, previous, current }: BriefInpu
     `**${counts.breaking} breaking, ${counts.additive} additive, ${counts.info} informational.**`,
     "",
     counts.breaking
-      ? "Breaking changes: connections of this vendor must stay in DRY_RUN until a person confirms correct payloads (SPEC §8). Nothing is deployed automatically."
+      ? "Breaking changes: when one touches an endpoint and field our adapters call and read, connections of this vendor drop to DRY_RUN until a person confirms correct payloads (SPEC §8; the summary above says which). Nothing is deployed automatically."
       : "No breaking change detected. Nothing is deployed automatically.",
     "",
     ...section(

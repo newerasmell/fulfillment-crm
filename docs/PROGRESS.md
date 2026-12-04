@@ -715,6 +715,18 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
 - 2026-11-23 Production: the web service (Starter, 512 MB) ran out of memory once at 18:29 and restarted by itself.
   Memory sat ~65–70 % for days and ~90 % on a busy Monday; no single heavy read found in the new code (the catalogue
   is small). Recommended to the owner: Standard instance for the web service.
+- 2026-12-04 Spec watcher: a "breaking" documentation change dropped every FHB and euShipments connection to DRY_RUN
+  (FHB: pick-up point address fields may now be null; euShipments: an example error code 503 → 403) although neither
+  touched anything we call and read. Now only a breaking change that affects our integration drops connections
+  (src/server/api-watcher/impact.ts, fail-safe: what cannot be decided affects us): anything on an endpoint we call
+  that we SEND, a removed / deprecated endpoint we call, a field we read that was removed, became optional or gained
+  an enum value (new statuses still demote, as before), a status our code branches on (2xx, 400, 404, 409), or a
+  documented type change our Zod schema would reject (a coerce schema never counts as accepting null). No effect:
+  endpoints we do not call (usage.ts — endpoints and response schemas of the three adapter clients; a CI test scans
+  every client call and its schema), other error statuses and error bodies, fields we do not read, and type changes
+  our schema accepts. The rest is a WARNING with "none affect us" in the title and a reason per change above the
+  upgrade brief. Also: „Системни задачи“ dead letters now show the failed job's own error (pg-boss keeps it on the
+  source job; the page read the empty copy) and the FHB sync resource; a time-dependent FHB test pinned to its dates.
 
 ## Open questions
 See SPEC.md §11.

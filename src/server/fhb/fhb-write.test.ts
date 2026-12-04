@@ -1378,6 +1378,8 @@ describe("FHB carrier events (tracking_events)", () => {
 
   it("stores each event once, shows the latest, and a return opens one task on the order", async () => {
     const s = await setup("LIVE");
+    // The events below are dated 2026-11; a return opens a task only within RETURNING_TASK_WINDOW_MS of "now".
+    const NOW = new Date("2026-11-20T12:00:00Z");
     const { request } = await submitFhbOrder(s.owner, {
       orderId: s.order.id,
       connectionId: s.connection.id,
@@ -1396,7 +1398,7 @@ describe("FHB carrier events (tracking_events)", () => {
         }),
       );
     const handed = { date: "2026-11-11T10:00:00+0100", message: "Parcel handed to DPD", event_code: "PRE" };
-    await applyFhbOrderView(s.account.id, s.connection.id, view([handed]), "test");
+    await applyFhbOrderView(s.account.id, s.connection.id, view([handed]), "test", NOW);
     const tasks = () =>
       systemDb().alert.count({
         where: { entityId: s.order.id, kind: "parcel_returning", status: { not: "RESOLVED" } },
@@ -1408,8 +1410,8 @@ describe("FHB carrier events (tracking_events)", () => {
     });
 
     const back = { date: "2026-11-19T09:00:00+0100", message: "Return to sender", event_code: "RTS" };
-    await applyFhbOrderView(s.account.id, s.connection.id, view([handed, back]), "test");
-    await applyFhbOrderView(s.account.id, s.connection.id, view([handed, back]), "test");
+    await applyFhbOrderView(s.account.id, s.connection.id, view([handed, back]), "test", NOW);
+    await applyFhbOrderView(s.account.id, s.connection.id, view([handed, back]), "test", NOW);
     expect(
       await systemDb().fulfillmentEvent.count({
         where: { source: "fhb:courier", fulfillment: { orderId: s.order.id } },
