@@ -96,3 +96,42 @@ test("on a phone the menu is a drawer behind ☰", async ({ page }) => {
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(390);
 });
+
+test("profile menu: dark theme and the previous look are per browser and survive a reload", async ({
+  page,
+  context,
+}) => {
+  await login(page);
+  const html = page.locator("html");
+  const menu = page.getByRole("button", { name: "Профил и език" });
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(html).toHaveAttribute("data-ui", "new");
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Тъмна" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Стар" }).click();
+  await expect(html).toHaveAttribute("data-ui", "classic");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(html).toHaveAttribute("data-ui", "classic");
+  // "Според системата" follows the operating system, resolved before the page paints.
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Нов" }).click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Според системата" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark"); // at once, and still after the refresh
+  await page.waitForLoadState("networkidle");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  // Back to the defaults for the tests after this one (the session cookie stays).
+  for (const name of ["ui-theme", "ui-style"]) await context.clearCookies({ name });
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(html).toHaveAttribute("data-ui", "new");
+});

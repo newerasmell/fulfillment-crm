@@ -743,6 +743,11 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   cards may shrink (no page scrolls sideways on a 390px phone: checked on every menu page with all seeded
   accounts), the menu scrolls to the current page. Known, not from the redesign: e2e stores-edit.spec.ts step
   "archived store is an option in the orders store filter" fails on main too (the filter became a custom menu).
+- 2026-12-07 UI redesign, extras asked by the owner: dark theme (profile menu: Светла / Тъмна / Според
+  системата, cookie per browser, default light); temporary "Вид: Нов / Стар" switch in the profile menu so the
+  team can compare with the previous look while testing (remove it once settled); Next.js 16.4.3 → 16.4.6
+  (security advisories for <=16.4.4; eslint-config-next to match). `pnpm audit --prod` still lists cross-spawn
+  and effect (transitive, not used by our code) — left for a separate dependency update.
 
 ## Open questions
 See SPEC.md §11.

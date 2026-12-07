@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { logoutAction, setLocaleAction, setScopeAction } from "@/app/actions/session";
+import { logoutAction, setAppearanceAction, setLocaleAction, setScopeAction } from "@/app/actions/session";
+import type { Theme, UiStyle } from "./appearance";
 import { Icon } from "@/components/icons";
 import { GlobalSearchPanel } from "./GlobalSearch";
 import type { Scope } from "./scope";
@@ -183,7 +184,17 @@ export function SearchBox() {
   );
 }
 
-export function ProfileMenu({ name, locale }: { name: string; locale: string }) {
+export function ProfileMenu({
+  name,
+  locale,
+  theme,
+  ui,
+}: {
+  name: string;
+  locale: string;
+  theme: Theme;
+  ui: UiStyle;
+}) {
   const t = useTranslations("header");
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -195,6 +206,37 @@ export function ProfileMenu({ name, locale }: { name: string; locale: string }) 
       setOpen(false);
       router.refresh();
     });
+  const appearance = (kind: "theme" | "ui", value: string) =>
+    start(async () => {
+      await setAppearanceAction(kind, value);
+      // Apply at once; the cookie keeps it for the next visit. React never renders data-theme (layout.tsx).
+      const d = document.documentElement;
+      if (kind === "ui") d.dataset.ui = value;
+      else {
+        d.dataset.themePref = value;
+        const dark =
+          value === "dark" ||
+          (value === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        d.dataset.theme = dark ? "dark" : "light";
+      }
+      router.refresh();
+    });
+  const radio = (checked: boolean, label: string, onClick: () => void, key: string, disabled = false) => (
+    <button
+      key={key}
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-h-10 md:min-h-9 w-full items-center gap-2 rounded-[4px] px-3 text-left hover:bg-hover aria-checked:font-semibold disabled:text-muted disabled:hover:bg-transparent"
+    >
+      <span aria-hidden className="w-3 text-accent">
+        {checked ? "✓" : ""}
+      </span>
+      {label}
+    </button>
+  );
   return (
     <div ref={ref} className="relative">
       <button
@@ -220,18 +262,22 @@ export function ProfileMenu({ name, locale }: { name: string; locale: string }) 
           {[
             ["bg", "Български"],
             ["en", "English"],
-          ].map(([l, label]) => (
-            <button
-              key={l}
-              type="button"
-              role="menuitemradio"
-              aria-checked={locale === l}
-              onClick={() => change(l!)}
-              className="flex min-h-10 md:min-h-9 w-full items-center rounded-lg px-3 text-left hover:bg-hover aria-checked:font-semibold"
-            >
-              {label}
-            </button>
-          ))}
+          ].map(([l, label]) => radio(locale === l, label!, () => change(l!), `l-${l}`))}
+          <div className="mt-1 border-t border-line-soft px-3 pt-2 text-[12px] font-semibold text-label">
+            {t("theme")}
+            {ui === "classic" && <span className="block font-normal text-muted">{t("themeNewOnly")}</span>}
+          </div>
+          {(["light", "dark", "system"] as const).map((v) =>
+            // The previous look exists in light only.
+            radio(theme === v, t(`themes.${v}`), () => appearance("theme", v), `t-${v}`, ui === "classic"),
+          )}
+          <div className="mt-1 border-t border-line-soft px-3 pt-2 text-[12px] font-semibold text-label">
+            {t("uiStyle")}
+          </div>
+          {(["new", "classic"] as const).map((v) =>
+            radio(ui === v, t(`uiStyles.${v}`), () => appearance("ui", v), `u-${v}`),
+          )}
+          <div className="mt-1 border-t border-line-soft" />
           <form action={logoutAction}>
             <button
               type="submit"

@@ -119,6 +119,17 @@ Card padding 16px, page gutter 16px (phone) / 24px (desktop), 16px between block
 are one line (long names end in "…", full name on hover). On phones the sidebar is a drawer behind ☰ in the
 header (Escape or the backdrop closes it); the page starts right under the header.
 
+**Dark theme.** Same style B at night (tokens redefined once, under `:root[data-theme="dark"]`). React renders
+only the saved choice (`data-theme-pref`); a fixed inline script in the root layout sets `data-theme` before
+first paint and follows the operating system live for "Според системата". Chosen per browser in the profile menu (cookie
+`ui-theme`; default light). Warehouse colours stay violet / teal, lighter; solid status buttons keep a deep
+fill so their white label stays readable. Never put `bg-white`/`text-black` on a surface: use the tokens.
+
+**"Стар вид" (temporary).** While the redesign is tried out, the profile menu can switch to the previous
+look (cookie `ui-style=classic`: old palette, Inter, 10/12px radii, 44px controls, capital table heads).
+Layout fixes (menu, phone drawer, tables) stay in both. Remove the switch and its CSS block in globals.css
+once the team has settled on the new look.
+
 **States.** Focus: 2px accent outline. Disabled: grey fill + muted text + not-allowed cursor (never a faded
 brand colour). Native selects share one arrow. Placeholders are sentence case.
 

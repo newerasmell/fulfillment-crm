@@ -56,6 +56,11 @@
     "LIVE": "Live"
   },
   "header": {
+    "theme": "Theme",
+    "themeNewOnly": "new look only",
+    "themes": { "light": "Light", "dark": "Dark", "system": "Match system" },
+    "uiStyle": "Look (while trying it out)",
+    "uiStyles": { "new": "New", "classic": "Previous" },
     "search": "Search",
     "searchPlaceholder": "Order, AWB, customer, phone, SKU, EAN…",
     "scope": "Warehouse",

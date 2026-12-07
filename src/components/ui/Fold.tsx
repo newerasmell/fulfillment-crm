@@ -44,7 +44,7 @@ export function Field({
 }) {
   return (
     <div className={`min-w-0 ${wide ? "col-span-full" : ""}`} data-testid={testId}>
-      <div className="mb-0.5 text-[13px] font-bold text-black">{label}</div>
+      <div className="mb-0.5 text-[13px] font-bold text-ink">{label}</div>
       <div className="min-w-0">{children}</div>
     </div>
   );

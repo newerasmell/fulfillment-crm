@@ -16,6 +16,7 @@ import { NAV_GROUPS, NAV_HOME } from "./nav";
 import { NavDrawer, MenuButton } from "./NavDrawer";
 import { NavLink } from "./NavLink";
 import { isScope, SCOPE_COOKIE } from "./scope";
+import { appearanceFromCookies, THEME_COOKIE, UI_COOKIE } from "./appearance";
 
 const MODE_COLOR: Record<LiveMode, string> = {
   READ_ONLY: "text-muted",
@@ -76,7 +77,9 @@ export async function Shell({ ctx, children }: { ctx: AccountContext; children: 
   const th = await getTranslations("header");
   const tl = await getTranslations("lines");
   const locale = await getLocale();
-  const rawScope = (await cookies()).get(SCOPE_COOKIE)?.value;
+  const jar = await cookies();
+  const rawScope = jar.get(SCOPE_COOKIE)?.value;
+  const look = appearanceFromCookies(jar.get(THEME_COOKIE)?.value, jar.get(UI_COOKIE)?.value);
   const scope = isScope(rawScope) ? rawScope : "all";
   const nav = (
     <>
@@ -140,7 +143,7 @@ export async function Shell({ ctx, children }: { ctx: AccountContext; children: 
         >
           <Icon name="bell" />
         </Link>
-        <ProfileMenu name={ctx.user.name} locale={locale} />
+        <ProfileMenu name={ctx.user.name} locale={locale} theme={look.theme} ui={look.ui} />
       </header>
       <main className="flex min-w-0 flex-col gap-4 px-4 pt-4 pb-10 md:px-6 md:pt-5">{children}</main>
     </NavDrawer>

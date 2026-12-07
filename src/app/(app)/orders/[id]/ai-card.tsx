@@ -41,9 +41,9 @@ export async function AiCard({ actor, orderId }: { actor: ScopedActor; orderId: 
   // Colour by confidence (owner request 2026-11-05): ≥ 80 % green, 50–79 % amber, below 50 % red; none = neutral.
   const tone = !s ? "none" : s.confidence >= 0.8 ? "high" : s.confidence >= 0.5 ? "mid" : "low";
   const TONE = {
-    high: { card: "border-[#b9e0c7] bg-[#e9f6ee] text-[#103d24]", pill: "bg-ok text-white" },
-    mid: { card: "border-[#f0d9ad] bg-[#fdf6e9] text-[#4a2a05]", pill: "bg-[#b45309] text-white" },
-    low: { card: "border-[#f3c3be] bg-block-bg text-[#5a120c]", pill: "bg-block text-white" },
+    high: { card: "border-ok/30 bg-ok-bg text-ink", pill: "bg-ok text-white" },
+    mid: { card: "border-warn/30 bg-warn-bg text-ink", pill: "bg-warn text-white" },
+    low: { card: "border-block/30 bg-block-bg text-ink", pill: "bg-block text-white" },
     none: { card: "border-line bg-surface text-ink", pill: "bg-hover text-ink" },
   }[tone];
   return (
