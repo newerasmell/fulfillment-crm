@@ -108,7 +108,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               }`}
             >
               {t(`tab.${k}`)}
-              <span className="rounded-full bg-hover px-2 py-0.5 font-mono text-xs">{counts[k]}</span>
+              <span
+                className={`rounded-full px-1.5 font-mono text-[11.5px] leading-[18px] ${k === tab ? "bg-accent text-white" : "bg-line-soft text-ink-2"}`}
+              >
+                {counts[k]}
+              </span>
             </Link>
           ))}
       </nav>
@@ -121,7 +125,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               defaultValue={filters.q}
               placeholder={t("search")}
               aria-label={t("search")}
-              className={`${inputCls} w-72`}
+              className={`${inputCls} w-full sm:w-72`}
             />
             <StoreSelect
               key={storeParam ?? ""}
@@ -174,7 +178,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse">
+              <table className="w-full border-collapse whitespace-nowrap">
                 <thead>
                   <tr>
                     <th className={`${thCls} w-10`}>

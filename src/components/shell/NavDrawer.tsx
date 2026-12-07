@@ -30,6 +30,16 @@ export function NavDrawer({
   const closeBtn = useRef<HTMLButtonElement>(null);
   const menuBtn = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  // Keep the current page's menu item in view (items low in "Настройки" were hidden under the mode card).
+  useEffect(() => {
+    const box = scroller.current;
+    const item = box?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!box || !item) return;
+    const top = item.offsetTop; // the scroller is the offset parent (position: relative)
+    if (top < box.scrollTop || top + item.offsetHeight > box.scrollTop + box.clientHeight)
+      box.scrollTop = top - (box.clientHeight - item.offsetHeight) / 2;
+  }, [path, open]);
   if (path !== lastPath) {
     setLastPath(path);
     setOpen(false);
@@ -78,7 +88,10 @@ export function NavDrawer({
           >
             <Icon name="x" />
           </button>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-3 [scrollbar-width:thin]">
+          <div
+            ref={scroller}
+            className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-3 [scrollbar-width:thin]"
+          >
             {nav}
           </div>
           <div className="border-t border-line p-2.5">{footer}</div>

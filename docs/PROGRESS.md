@@ -735,6 +735,14 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   new shell (sticky sidebar with own scroll, phone drawer behind ☰, one-line menu items, compact mode card and
   header), sentence-case labels. No page moved, no function removed; business logic untouched. Next slices:
   order detail (items table), orders list filters, stock board, warehouse mirrors, then the remaining screens.
+- 2026-12-07 UI redesign, screens: order detail items table (product column keeps its width, warehouse
+  heads in normal case and wrapping; CopyValue no longer breaks a word in half), orders list (full-width search
+  on phones, one chevron on the store filter, count pills, rows on one line with sideways scroll), stock boards
+  (CRM and FHB: no empty side column without a chosen product, warehouse heads on one line, Shopify column wide
+  enough for the mismatch reason), Начало (denser attention and today cards, one row on desktop), grid tracks and
+  cards may shrink (no page scrolls sideways on a 390px phone: checked on every menu page with all seeded
+  accounts), the menu scrolls to the current page. Known, not from the redesign: e2e stores-edit.spec.ts step
+  "archived store is an option in the orders store filter" fails on main too (the filter became a custom menu).
 
 ## Open questions
 See SPEC.md §11.

@@ -62,15 +62,15 @@ export default async function HomePage() {
         <h2 id="attention" className="m-0 text-base font-semibold">
           {t("pages.home.attention")}
         </h2>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(148px,1fr))] gap-3">
           {ATTENTION.map(({ key, href }) => (
             <Link
               key={key}
               href={href}
-              className="flex min-h-24 flex-col justify-between rounded-card border border-line bg-surface p-4 text-ink no-underline hover:border-[#C9CFEA]"
+              className="flex min-h-20 flex-col justify-between gap-1 rounded-card border border-line bg-surface p-3 text-ink no-underline hover:border-accent hover:shadow-sm"
             >
               <span className="text-[13px] text-muted">{t(`attention.${key}`)}</span>
-              <span className="font-mono text-3xl font-semibold">{value(key) ?? "—"}</span>
+              <span className="font-mono text-[26px] leading-none font-semibold">{value(key) ?? "—"}</span>
             </Link>
           ))}
         </div>
@@ -79,20 +79,20 @@ export default async function HomePage() {
         <h2 id="today" className="m-0 text-base font-semibold">
           {t("pages.home.today")}
         </h2>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(148px,1fr))] gap-3">
           {kpis.map((k) => (
-            <div key={k.key} className="flex flex-col gap-1 rounded-card border border-line bg-surface p-4">
+            <div key={k.key} className="flex flex-col gap-1.5 rounded-card border border-line bg-surface p-3">
               <span className="text-[13px] text-muted">{t(`pages.home.kpi.${k.key}`)}</span>
-              <span className="font-mono text-3xl font-semibold">{k.now}</span>
+              <span className="font-mono text-[26px] leading-none font-semibold">{k.now}</span>
               <span className="text-xs text-muted">
                 {t("pages.home.vsYesterday", { delta: delta(k.now, k.before) })}
               </span>
             </div>
           ))}
-          <div className="flex flex-col gap-1 rounded-card border border-line bg-surface p-4">
+          <div className="flex flex-col gap-1.5 rounded-card border border-line bg-surface p-3">
             <span className="text-[13px] text-muted">{t("pages.home.kpi.cod")}</span>
             {summary.today.cod.length === 0 ? (
-              <span className="font-mono text-3xl font-semibold">0</span>
+              <span className="font-mono text-[26px] leading-none font-semibold">0</span>
             ) : (
               summary.today.cod.map((c) => (
                 <span key={c.currency} className="font-mono text-lg font-semibold">

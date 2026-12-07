@@ -20,6 +20,8 @@ export function PageHeader({
 
 export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <section className={`rounded-card border border-line bg-surface p-4 ${className}`}>{children}</section>
+    <section className={`min-w-0 rounded-card border border-line bg-surface p-4 ${className}`}>
+      {children}
+    </section>
   );
 }

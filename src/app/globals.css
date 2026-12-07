@@ -82,6 +82,10 @@ body {
   main tbody tr:not([class*="bg-"]):hover > td {
     background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface));
   }
+  /* Status and company chips in table cells never break over two lines. */
+  main td .rounded-full {
+    white-space: nowrap;
+  }
   /* One arrow for every native select (the filters had two kinds). */
   /* padding-right is !important on purpose: the px-* utilities on selects would hide the arrow. Opt out with
      .appearance-none. */

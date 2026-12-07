@@ -350,7 +350,7 @@ export function ManualForm(props: {
   const couriers = conn ? (props.couriers[conn.id] ?? []) : [];
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
       <form
         className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
         aria-label={t("form.title")}

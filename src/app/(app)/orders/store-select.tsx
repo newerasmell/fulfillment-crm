@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { Icon } from "@/components/icons";
 import { inputCls } from "@/components/ui/form";
 import type { StoreGroups } from "@/server/store-preferences";
 
@@ -120,7 +121,7 @@ export function StoreSelect({
         data-testid="store-filter"
       >
         <span className="truncate">{label}</span>
-        <span aria-hidden>▾</span>
+        <Icon name="chevronDown" size={14} className="shrink-0 text-muted" />
       </button>
       {open && (
         <div
