@@ -105,7 +105,7 @@ export function Tabs({
           key={i.href}
           href={i.href}
           aria-current={i.active ? "page" : undefined}
-          className={`-mb-px flex min-h-11 flex-col justify-center border-b-2 px-3 py-1.5 ${
+          className={`-mb-px flex min-h-11 md:min-h-9 flex-col justify-center border-b-2 px-3 py-1.5 ${
             i.active ? "border-accent text-accent-strong" : "border-transparent text-ink-2 hover:bg-hover"
           }`}
         >

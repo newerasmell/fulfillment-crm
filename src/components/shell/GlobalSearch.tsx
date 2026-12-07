@@ -72,7 +72,7 @@ export function GlobalSearchPanel({ onClose }: { onClose: () => void }) {
           go(first ?? `/shipments?q=${encodeURIComponent(text)}`);
         }}
       >
-        <label className="flex min-h-11 items-center gap-2 rounded-[10px] border border-line px-3">
+        <label className="flex min-h-11 md:min-h-9 items-center gap-2 rounded-ctl border border-line px-3">
           <Icon name="search" size={16} />
           <span className="sr-only">{t("label")}</span>
           <input
@@ -98,16 +98,14 @@ export function GlobalSearchPanel({ onClose }: { onClose: () => void }) {
         >
           {shown.orders.length > 0 && (
             <section>
-              <h3 className="m-0 mb-1 text-xs font-semibold tracking-wide text-label uppercase">
-                {t("orders")}
-              </h3>
+              <h3 className="m-0 mb-1 text-xs font-semibold text-label">{t("orders")}</h3>
               <ul className="m-0 flex list-none flex-col p-0">
                 {shown.orders.map((o) => (
                   <li key={o.id}>
                     <Link
                       href={`/orders/${o.id}`}
                       onClick={onClose}
-                      className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-ink no-underline hover:bg-hover"
+                      className="flex min-h-10 md:min-h-9 items-center gap-2 rounded-lg px-2 text-ink no-underline hover:bg-hover"
                     >
                       <span className="font-mono">{o.number}</span>
                       <span className="truncate text-sm text-muted">{o.customerName ?? ""}</span>
@@ -119,16 +117,14 @@ export function GlobalSearchPanel({ onClose }: { onClose: () => void }) {
           )}
           {shown.shipments.length > 0 && (
             <section>
-              <h3 className="m-0 mb-1 text-xs font-semibold tracking-wide text-label uppercase">
-                {t("shipments")}
-              </h3>
+              <h3 className="m-0 mb-1 text-xs font-semibold text-label">{t("shipments")}</h3>
               <ul className="m-0 flex list-none flex-col p-0">
                 {shown.shipments.map((s) => (
                   <li key={s.id}>
                     <Link
                       href={`/shipments?id=${s.id}&q=${encodeURIComponent(q.trim())}`}
                       onClick={onClose}
-                      className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-ink no-underline hover:bg-hover"
+                      className="flex min-h-10 md:min-h-9 items-center gap-2 rounded-lg px-2 text-ink no-underline hover:bg-hover"
                     >
                       <span
                         aria-hidden

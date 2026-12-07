@@ -13,7 +13,7 @@ export async function EuShipmentsWarehousesLink() {
     <Card>
       <Link
         href="/warehouses/eushipments"
-        className="inline-flex min-h-11 items-center gap-2 font-semibold text-accent hover:underline"
+        className="inline-flex min-h-11 md:min-h-9 items-center gap-2 font-semibold text-accent hover:underline"
       >
         <WarehouseChip />
         {t("connectionsLink")}

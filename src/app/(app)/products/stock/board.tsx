@@ -176,8 +176,10 @@ export async function StockBoard({
   const quick: StockFilter[] = ["all", "inStock", "zero", "testers", "unmatched"];
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
-      <Card>
+    <div
+      className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${detail ? "xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+    >
+      <Card className="min-w-0">
         {tabs}
         <div className="mt-3 flex flex-col gap-3">
           {search}
@@ -191,7 +193,7 @@ export async function StockBoard({
                     { filter: f === "all" ? undefined : f },
                   )}
                   aria-current={filter === f ? "true" : undefined}
-                  className={`inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-[13px] ${
+                  className={`inline-flex min-h-10 md:min-h-9 items-center gap-1 rounded-full border px-3 text-[13px] ${
                     filter === f
                       ? "border-accent bg-accent-soft font-semibold text-accent-strong"
                       : "border-line"
@@ -288,74 +290,78 @@ export async function StockBoard({
         )}
         <Pager base={base} params={keep} page={page} total={total} />
       </Card>
-      <aside aria-label={t("stock.panel")}>
-        <Card>
-          {!detail ? (
-            <p className="m-0 text-sm text-muted">{t("stock.panelEmpty")}</p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <FhbChip />
-                <h2 className="m-0 text-base font-semibold">
-                  {detail.product?.name ?? ((detail.raw ?? {}) as { name?: string }).name ?? detail.vendorId}
-                </h2>
+      <aside aria-label={t("stock.panel")} className={detail ? "min-w-0" : "order-first"}>
+        {!detail ? (
+          <p className="m-0 text-[13px] text-muted">{t("stock.panelEmpty")}</p>
+        ) : (
+          <Card>
+            {
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center gap-2">
+                  <FhbChip />
+                  <h2 className="m-0 text-base font-semibold">
+                    {detail.product?.name ??
+                      ((detail.raw ?? {}) as { name?: string }).name ??
+                      detail.vendorId}
+                  </h2>
+                </div>
+                <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+                  <dt className="text-muted">{t("stock.ourSku")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>{detail.product?.sku ?? "—"}</dd>
+                  <dt className="text-muted">{t("stock.fhbId")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>{detail.vendorId}</dd>
+                  <dt className="text-muted">{t("stock.fhbInternal")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>{detail.vendorCode ?? "—"}</dd>
+                  <dt className="text-muted">{t("stock.fhbEan")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>{detail.vendorEan ?? "—"}</dd>
+                  <dt className="text-muted">{t("stock.ourEans")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>
+                    {detail.product?.eans.length
+                      ? detail.product.eans.map((e) => <div key={e.id}>{e.ean}</div>)
+                      : "—"}
+                  </dd>
+                  <dt className="text-muted">{t("stock.connection")}</dt>
+                  <dd className="m-0">{detail.connection.name}</dd>
+                  <dt className="text-muted">{t("stock.physical")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>{detail.stockLevel?.physical ?? "—"}</dd>
+                  <dt className="text-muted">{t("stock.free")}</dt>
+                  <dd className={`m-0 ${monoCls}`}>{detail.stockLevel?.free ?? "—"}</dd>
+                  <dt className="text-muted">{t("stock.snapshot")}</dt>
+                  <dd className="m-0">
+                    {detail.stockLevel
+                      ? `${format.relativeTime(detail.stockLevel.snapshotAt, new Date())} · ${t(`stock.source.${detail.stockLevel.source}`)}`
+                      : "—"}
+                  </dd>
+                </dl>
+                <p className="m-0 text-xs text-muted">{t("stock.eanNeverKey")}</p>
+                {!detail.productId && canLink && <LinkVendorProductForm vendorProductId={detail.id} />}
+                <h3 className="m-0 text-sm font-semibold">{t("stock.lastMovements")}</h3>
+                {detail.movements.length === 0 ? (
+                  <p className="m-0 text-sm text-muted">{t("stock.noMovements")}</p>
+                ) : (
+                  <ul className="m-0 list-none p-0 text-sm">
+                    {detail.movements.map((m) => (
+                      <li key={m.id} className="flex justify-between border-b border-line-soft py-1">
+                        <span>{format.dateTime(m.occurredAt, { dateStyle: "short" })}</span>
+                        <span className={`${monoCls} ${m.quantity < 0 ? "text-block" : "text-ok"}`}>
+                          {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <a
+                  href="https://zoe2.fhb.sk"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sm text-accent hover:underline"
+                >
+                  {t("stock.batchesInZoe")}
+                </a>
               </div>
-              <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-                <dt className="text-muted">{t("stock.ourSku")}</dt>
-                <dd className={`m-0 ${monoCls}`}>{detail.product?.sku ?? "—"}</dd>
-                <dt className="text-muted">{t("stock.fhbId")}</dt>
-                <dd className={`m-0 ${monoCls}`}>{detail.vendorId}</dd>
-                <dt className="text-muted">{t("stock.fhbInternal")}</dt>
-                <dd className={`m-0 ${monoCls}`}>{detail.vendorCode ?? "—"}</dd>
-                <dt className="text-muted">{t("stock.fhbEan")}</dt>
-                <dd className={`m-0 ${monoCls}`}>{detail.vendorEan ?? "—"}</dd>
-                <dt className="text-muted">{t("stock.ourEans")}</dt>
-                <dd className={`m-0 ${monoCls}`}>
-                  {detail.product?.eans.length
-                    ? detail.product.eans.map((e) => <div key={e.id}>{e.ean}</div>)
-                    : "—"}
-                </dd>
-                <dt className="text-muted">{t("stock.connection")}</dt>
-                <dd className="m-0">{detail.connection.name}</dd>
-                <dt className="text-muted">{t("stock.physical")}</dt>
-                <dd className={`m-0 ${monoCls}`}>{detail.stockLevel?.physical ?? "—"}</dd>
-                <dt className="text-muted">{t("stock.free")}</dt>
-                <dd className={`m-0 ${monoCls}`}>{detail.stockLevel?.free ?? "—"}</dd>
-                <dt className="text-muted">{t("stock.snapshot")}</dt>
-                <dd className="m-0">
-                  {detail.stockLevel
-                    ? `${format.relativeTime(detail.stockLevel.snapshotAt, new Date())} · ${t(`stock.source.${detail.stockLevel.source}`)}`
-                    : "—"}
-                </dd>
-              </dl>
-              <p className="m-0 text-xs text-muted">{t("stock.eanNeverKey")}</p>
-              {!detail.productId && canLink && <LinkVendorProductForm vendorProductId={detail.id} />}
-              <h3 className="m-0 text-sm font-semibold">{t("stock.lastMovements")}</h3>
-              {detail.movements.length === 0 ? (
-                <p className="m-0 text-sm text-muted">{t("stock.noMovements")}</p>
-              ) : (
-                <ul className="m-0 list-none p-0 text-sm">
-                  {detail.movements.map((m) => (
-                    <li key={m.id} className="flex justify-between border-b border-line-soft py-1">
-                      <span>{format.dateTime(m.occurredAt, { dateStyle: "short" })}</span>
-                      <span className={`${monoCls} ${m.quantity < 0 ? "text-block" : "text-ok"}`}>
-                        {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <a
-                href="https://zoe2.fhb.sk"
-                target="_blank"
-                rel="noreferrer"
-                className="text-sm text-accent hover:underline"
-              >
-                {t("stock.batchesInZoe")}
-              </a>
-            </div>
-          )}
-        </Card>
+            }
+          </Card>
+        )}
       </aside>
     </div>
   );

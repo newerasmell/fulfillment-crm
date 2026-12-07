@@ -38,7 +38,7 @@ export default async function MembersPage() {
         <h2 className="mt-0 text-base font-semibold">{t("members.companies")}</h2>
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
           {companies.map((c) => (
-            <li key={c.id} className="flex min-h-11 items-center gap-3 border-b border-line-soft">
+            <li key={c.id} className="flex min-h-11 md:min-h-9 items-center gap-3 border-b border-line-soft">
               <span className={`font-medium ${c.archivedAt ? "text-muted line-through" : ""}`}>{c.name}</span>
               {c.archivedAt && (
                 <span className="rounded-full bg-hover px-2 py-0.5 text-xs text-muted">
@@ -63,7 +63,10 @@ export default async function MembersPage() {
           <h2 className="mt-0 text-base font-semibold">{t("members.groups")}</h2>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {ctx.memberships.map((m) => (
-              <li key={m.accountId} className="flex min-h-11 items-center gap-3 border-b border-line-soft">
+              <li
+                key={m.accountId}
+                className="flex min-h-11 md:min-h-9 items-center gap-3 border-b border-line-soft"
+              >
                 <span className="font-medium">{m.accountName}</span>
                 <span className="text-muted">{t(`roles.${m.role}`)}</span>
                 {m.accountId === ctx.accountId ? (
@@ -144,7 +147,7 @@ export default async function MembersPage() {
               {invitations.map((i) => (
                 <li
                   key={i.id}
-                  className="flex min-h-11 flex-wrap items-center gap-3 border-b border-line-soft"
+                  className="flex min-h-11 md:min-h-9 flex-wrap items-center gap-3 border-b border-line-soft"
                 >
                   <span className="font-mono text-[13px]">{i.email}</span>
                   <span className="text-muted">{t(`roles.${i.role}`)}</span>

@@ -209,15 +209,15 @@ export function EuSettingsForm({
         />
         <span className="text-xs font-normal text-muted">{t("canaryDailyCapHint")}</span>
       </label>
-      <label className="flex min-h-11 items-center gap-2">
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2">
         <input type="checkbox" name="acceptedAlertWorkDays" defaultChecked={s.acceptedAlertWorkDays} />
         {t("acceptedAlertWorkDays")}
       </label>
-      <label className="flex min-h-11 items-center gap-2">
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2">
         <input type="checkbox" name="cashReceiptCod" defaultChecked={s.cashReceiptCod} />
         {t("cashReceiptCod")}
       </label>
-      <label className="flex min-h-11 items-center gap-2">
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2">
         <input type="checkbox" name="enabled" defaultChecked={s.enabled} />
         {t("enabled")}
       </label>
@@ -271,7 +271,7 @@ export function EuModeStepper({
           {m === current ? (
             <span
               aria-current="step"
-              className="inline-flex min-h-11 items-center rounded-full bg-accent px-4 font-semibold text-white"
+              className="inline-flex min-h-11 md:min-h-9 items-center rounded-full bg-accent px-4 font-semibold text-white"
             >
               {t(`mode.${m}`)}
             </span>
@@ -369,7 +369,7 @@ export function LinkEuProduct({
         name="sku"
         defaultValue={suggestion}
         aria-label={`${t("masterSku")} ${refNumber}`}
-        className={`${inputCls} min-h-10 w-40 font-mono text-[13px]`}
+        className={`${inputCls} w-40 font-mono text-[13px]`}
       />
       <button type="submit" disabled={pending} className={ghostButtonCls}>
         {t("link")}

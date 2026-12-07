@@ -100,7 +100,7 @@ export function BulkBar({
     <div
       role="region"
       aria-label={t("bulkBar")}
-      className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-[14px] bg-dark px-4 py-3 text-white shadow-lg"
+      className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-card bg-dark px-4 py-3 text-white shadow-lg"
     >
       <span className="font-semibold">{t("selected", { count: selected.size })}</span>
       {canFulfill && (
@@ -108,7 +108,7 @@ export function BulkBar({
           type="button"
           onClick={fulfill}
           disabled={pending}
-          className="min-h-11 rounded-[10px] bg-white px-4 font-semibold text-ink hover:bg-accent-soft disabled:opacity-60"
+          className="min-h-11 md:min-h-9 rounded-ctl bg-white px-4 font-semibold text-ink hover:bg-accent-soft disabled:opacity-60"
         >
           {pending ? t("starting") : t("fulfillSelected", { count: selected.size })}
         </button>
@@ -123,7 +123,7 @@ export function BulkBar({
       <button
         type="button"
         onClick={() => setAll(false)}
-        className="min-h-11 rounded-[10px] border border-white/30 px-4 hover:bg-white/10"
+        className="min-h-11 md:min-h-9 rounded-ctl border border-white/30 px-4 hover:bg-white/10"
       >
         {t("clear")}
       </button>
@@ -155,7 +155,7 @@ export function FulfillButton({ orderId }: { orderId: string }) {
             else router.push(`/orders/fulfill/${r.batchId}`);
           })
         }
-        className="min-h-11 rounded-[10px] bg-accent px-4 font-semibold text-white hover:bg-accent-strong disabled:opacity-60"
+        className="min-h-11 md:min-h-9 rounded-ctl bg-accent px-4 font-semibold text-white hover:bg-accent-strong disabled:opacity-60"
       >
         {pending ? t("starting") : t("fulfillOne")}
       </button>

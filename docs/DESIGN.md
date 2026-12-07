@@ -84,23 +84,54 @@ event notifications); euShipments expiring products, news, work schedule.
 6. **Карта на менюто** — the mapping table above, for onboarding the team.
 
 ## Tokens
+Style B "плътен оперативен", chosen by the owner in the UI redesign (December 2026): dense, calm, every
+table row readable. Tokens live in `src/app/globals.css` (`@theme`); never put raw hex in components.
+
 | Token | Value | Use |
 |---|---|---|
-| bg | #F6F6F3 | app background |
-| surface | #FFFFFF | cards, tables |
-| line | #E4E4DF / #EFEFEA | borders / row dividers |
-| ink | #17171A | text |
-| muted | #5E5E66 (labels #6B6B73) | secondary text |
-| accent | #2747C9, soft #E8ECFB, strong #1A3399 | primary actions, active nav/tab, links |
-| FHB | #5B3CC4, chip #EFEAFB / text #4A2FA8 | warehouse identity |
-| euShipments | #1F9A96, chip #E2F3F2 / text #136B68 | warehouse identity |
-| ok | #1F6F43 on #E7F4EC | passed checks |
-| warn | #9A4508 on #FDF1E6 | warnings, auto-corrections |
-| block | #A51C12 on #FDECEA | blocking problems, destructive actions |
-| dark panel | #17171A | AI card, bulk-action bar |
+| bg | #EEF0F3 | app background (cool grey) |
+| surface / surface-2 | #FFFFFF / #F6F7F9 | cards, tables / zebra rows, switchers, disabled fields |
+| line | #D9DDE3 / soft #E8EBEF | borders / row dividers |
+| hover | #F1F3F6 | hover on rows, menu items, ghost buttons |
+| ink | #111418 (ink-2 #3A4049) | text |
+| muted / label | #575E69 / #5D6470 | secondary text, table heads |
+| accent | #1F4FD1, soft #E5ECFC, strong #163C9F | primary actions, active nav/tab, links, focus ring |
+| FHB | #5B3CC4, chip #EFEAFB / text #4A2FA8 | warehouse identity (unchanged) |
+| euShipments | #1F9A96, chip #E2F3F2 / text #136B68 | warehouse identity (unchanged) |
+| ok | #17663B on #E3F2E9 | passed checks, ready |
+| warn | #934204 on #FCEFE1 | warnings, held, auto-corrections |
+| block | #A2190F on #FBE7E5 | blocking problems, destructive actions |
+| dark panel | #111418 | AI card, bulk-action and decision bars |
+| radius | card 6px (`rounded-card`), control 5px (`rounded-ctl`), pills 999px | |
+
 FHB/euShipments chart pair validated for colour-blind separation (ΔE ≥ 18 deutan/tritan) and ≥3:1
-contrast on white. Status colours are never reused for warehouses. Radius 10–14px cards, 999px pills.
-Fonts: Inter (UI), JetBrains Mono (ids, codes, numbers). Status is never colour-only. Targets ≥ 40–44px.
+contrast on white. Status colours are never reused for warehouses. Status is never colour-only.
+
+**Type.** IBM Plex Sans 14px / 1.45 (UI), JetBrains Mono (ids, codes, numbers, tabular). Page title 22px
+semibold; card title 15–16px semibold; labels and table heads 12px semibold, sentence case (no tracked
+capitals). Standard Cyrillic shapes (`locl` off), as approved in the style mock-up.
+
+**Density.** Controls 36px from `md` up, 44px on phones (`min-h-11 md:min-h-9`, see `src/components/ui/form.ts`).
+Table rows about 38px (`tdCls`), every other row tinted (base layer in globals.css), hover tint on rows.
+Card padding 16px, page gutter 16px (phone) / 24px (desktop), 16px between blocks.
+
+**Shell.** Sidebar 248px, sticky, with its own scroll; "Режим на складовете" pinned at its foot. Menu items
+are one line (long names end in "…", full name on hover). On phones the sidebar is a drawer behind ☰ in the
+header (Escape or the backdrop closes it); the page starts right under the header.
+
+**Dark theme.** Same style B at night (tokens redefined once, under `:root[data-theme="dark"]`). React renders
+only the saved choice (`data-theme-pref`); a fixed inline script in the root layout sets `data-theme` before
+first paint and follows the operating system live for "Според системата". Chosen per browser in the profile menu (cookie
+`ui-theme`; default light). Warehouse colours stay violet / teal, lighter; solid status buttons keep a deep
+fill so their white label stays readable. Never put `bg-white`/`text-black` on a surface: use the tokens.
+
+**"Стар вид" (temporary).** While the redesign is tried out, the profile menu can switch to the previous
+look (cookie `ui-style=classic`: old palette, Inter, 10/12px radii, 44px controls, capital table heads).
+Layout fixes (menu, phone drawer, tables) stay in both. Remove the switch and its CSS block in globals.css
+once the team has settled on the new look.
+
+**States.** Focus: 2px accent outline. Disabled: grey fill + muted text + not-allowed cursor (never a faded
+brand colour). Native selects share one arrow. Placeholders are sentence case.
 
 UI language: Bulgarian default, English available; vendor status names shown as received
 (e.g. "Information received") next to our Bulgarian status.

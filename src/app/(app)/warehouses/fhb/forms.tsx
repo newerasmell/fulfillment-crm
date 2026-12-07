@@ -112,7 +112,7 @@ export function FhbSettingsForm({
         />
         <span className="text-xs font-normal text-muted">{t("conn.skuPrefixHint")}</span>
       </label>
-      <label className="flex min-h-11 items-center gap-2 text-[13px] font-medium">
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2 text-[13px] font-medium">
         <input name="enabled" type="checkbox" defaultChecked={enabled} className="size-4" />
         {t("conn.enabled")}
       </label>
@@ -283,7 +283,7 @@ export function LinkVendorProductForm({ vendorProductId }: { vendorProductId: st
         required
         placeholder={t("stock.masterSku")}
         aria-label={t("stock.masterSku")}
-        className={`${inputCls} min-h-10 w-40 font-mono`}
+        className={`${inputCls} w-40 font-mono`}
       />
       <button type="submit" disabled={pending} className={ghostButtonCls}>
         {t("stock.link")}

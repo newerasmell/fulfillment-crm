@@ -236,7 +236,9 @@ export async function NewOrderView({
   }));
 
   /** Items grid: product · qty · price · one column per warehouse · actions (sm and wider). */
-  const itemCols = `minmax(0,1fr) 64px 104px repeat(${data.connections.length}, minmax(112px,140px)) 80px`;
+  // One grid for the whole items table; the header and every line are subgrids of it, so columns line up
+  // (a stock figure always sits under its own warehouse head) while qty, price and actions size to content.
+  const itemCols = `minmax(180px,2fr) auto auto repeat(${data.connections.length}, minmax(64px,1fr)) auto`;
   const whTone = (type: string) =>
     type === "EUSHIPMENTS"
       ? {
@@ -439,171 +441,188 @@ export async function NewOrderView({
 
           <Card>
             <h2 className="mt-0 mb-3 text-base font-semibold">{t("items")}</h2>
-            <div
-              role="table"
-              aria-label={t("items")}
-              className="flex flex-col gap-3 sm:gap-0"
-              style={{ "--cols": itemCols } as React.CSSProperties}
-            >
+            {/* Table or stacked cards by the card's own width (not the screen), so it never spills out. */}
+            <div className="@container">
               <div
-                role="row"
-                className="hidden border-b border-line sm:grid sm:[grid-template-columns:var(--cols)]"
+                role="table"
+                aria-label={t("items")}
+                className="flex flex-col gap-3 @2xl:grid @2xl:[grid-template-columns:var(--cols)] @2xl:gap-0"
+                style={{ "--cols": itemCols } as React.CSSProperties}
               >
-                <div role="columnheader" className="px-3 py-2.5 text-[13px] font-bold text-black">
-                  {t("product")}
-                </div>
-                <div role="columnheader" className="px-3 py-2.5 text-right text-[13px] font-bold text-black">
-                  {t("qty")}
-                </div>
-                <div role="columnheader" className="px-3 py-2.5 text-right text-[13px] font-bold text-black">
-                  {t("unitPrice")}
-                </div>
-                {data.connections.map((c) => (
-                  <div
-                    key={c.id}
-                    role="columnheader"
-                    className={`rounded-t-lg border-t-[3px] px-3 py-2.5 text-center text-[13px] font-bold uppercase ${whTone(c.type).head}`}
-                  >
-                    {c.name}
-                  </div>
-                ))}
-                <div role="columnheader" aria-label={r("lineProduct.choose")} />
-              </div>
-              {order.lines.map((l) => (
                 <div
-                  key={l.id}
                   role="row"
-                  className="relative flex flex-col gap-2 rounded-lg border border-line-soft p-3 sm:grid sm:gap-0 sm:rounded-none sm:border-0 sm:border-b sm:p-0 sm:[grid-template-columns:var(--cols)]"
+                  className="hidden border-b border-line @2xl:col-span-full @2xl:grid @2xl:grid-cols-subgrid"
                 >
-                  <div role="cell" className="flex min-w-0 gap-3 pr-16 sm:px-3 sm:py-3.5 sm:pr-3">
-                    {imageOf(l) ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- a Shopify CDN thumbnail, sized by Shopify
-                      <img
-                        src={imageOf(l) ?? undefined}
-                        alt=""
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className="h-12 w-12 shrink-0 rounded-md border border-line-soft bg-white object-contain"
-                        data-testid="line-thumb"
-                      />
-                    ) : (
-                      <div
-                        aria-hidden
-                        className="h-12 w-12 shrink-0 rounded-md border border-line-soft bg-hover"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-medium">
-                        <CopyValue value={l.title} />
-                      </div>
-                      {l.sku && (
-                        <div className="text-xs text-muted">
-                          <CopyValue value={l.sku} mono className="!text-xs" />
-                        </div>
-                      )}
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-label">
-                        {l.product ? (
-                          <>
-                            <span aria-hidden>→</span>
-                            <span className="font-mono" title={l.product.name}>
-                              {l.product.sku}
-                            </span>
-                          </>
-                        ) : (
-                          <Link href="/products" className="text-warn hover:underline">
-                            {t("unmatched")}
-                          </Link>
-                        )}
-                        {l.productChoice && (
-                          <span
-                            className="rounded-full bg-hover px-1.5"
-                            title={l.productChoice.note ?? undefined}
-                            data-testid={`line-product-chosen-${l.id}`}
-                          >
-                            {r("lineProduct.chosenBadge")}
-                            {l.productChoice.note ? ` · ${l.productChoice.note}` : ""}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                  <div role="columnheader" className="px-3 py-2 text-[12px] font-semibold text-label">
+                    {t("product")}
                   </div>
-                  <div className="flex gap-4 text-sm sm:contents">
-                    <div role="cell" className="font-mono sm:px-3 sm:py-3.5 sm:text-right sm:self-center">
-                      <span className="mr-1 font-sans text-muted sm:hidden">{t("qty")}</span>
-                      {l.quantity}
-                    </div>
-                    <div role="cell" className="font-mono sm:px-3 sm:py-3.5 sm:text-right sm:self-center">
-                      <span className="mr-1 font-sans text-muted sm:hidden">{t("unitPrice")}</span>
-                      {money(l.unitPrice)}
-                    </div>
+                  <div
+                    role="columnheader"
+                    className="px-3 py-2 text-right text-[12px] font-semibold text-label"
+                  >
+                    {t("qty")}
                   </div>
-                  <div className="grid grid-cols-2 gap-2 sm:contents">
-                    {data.connections.map((c) => {
-                      const tone = whTone(c.type);
-                      const linked = l.productId ? data.stock.get(l.productId) : undefined;
-                      const cell = linked?.get(c.id);
-                      const short = !!cell && cell.sellable < l.quantity;
-                      return (
+                  <div
+                    role="columnheader"
+                    className="px-3 py-2 text-right text-[12px] font-semibold whitespace-nowrap text-label"
+                  >
+                    {t("unitPrice")}
+                  </div>
+                  {data.connections.map((c) => (
+                    <div
+                      key={c.id}
+                      role="columnheader"
+                      className={`rounded-t-md border-t-[3px] px-2 py-2 text-center text-[12px] leading-tight font-semibold break-words ${whTone(c.type).head}`}
+                    >
+                      {c.name}
+                    </div>
+                  ))}
+                  <div role="columnheader" aria-label={r("lineProduct.choose")} />
+                </div>
+                {order.lines.map((l) => (
+                  <div
+                    key={l.id}
+                    role="row"
+                    className="relative flex flex-col gap-2 rounded-lg border border-line-soft p-3 @2xl:grid @2xl:gap-0 @2xl:rounded-none @2xl:border-0 @2xl:border-b @2xl:col-span-full @2xl:grid-cols-subgrid @2xl:p-0"
+                  >
+                    <div role="cell" className="flex min-w-0 gap-3 pr-16 @2xl:px-3 @2xl:py-3 @2xl:pr-3">
+                      {imageOf(l) ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- a Shopify CDN thumbnail, sized by Shopify
+                        <img
+                          src={imageOf(l) ?? undefined}
+                          alt=""
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="h-10 w-10 shrink-0 rounded-md border border-line-soft bg-white object-contain"
+                          data-testid="line-thumb"
+                        />
+                      ) : (
                         <div
-                          key={c.id}
-                          role="cell"
-                          className={`flex flex-col justify-center rounded-lg border-t-[3px] px-3 py-2 text-left sm:rounded-none sm:border-t-0 sm:py-3.5 sm:text-center ${tone.cell}`}
-                          title={
-                            cell
-                              ? r("stock.detail", {
-                                  free: cell.free,
-                                  physical: cell.physical,
-                                  reserved: cell.reserved,
-                                  source: cell.source,
-                                  age: format.relativeTime(cell.snapshotAt),
-                                })
-                              : undefined
-                          }
-                        >
-                          <span className={`text-[11px] font-bold uppercase sm:hidden ${tone.text}`}>
-                            {c.name}
-                          </span>
-                          {!linked?.has(c.id) || !cell ? (
-                            <span className="text-sm text-muted">
-                              <span className="font-mono">—</span>{" "}
-                              <span className="block text-xs">
-                                {!linked?.has(c.id) ? r("stock.noLink") : r("stock.noSnapshot")}
+                          aria-hidden
+                          className="h-10 w-10 shrink-0 rounded-md border border-line-soft bg-hover"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium">
+                          <CopyValue value={l.title} />
+                        </div>
+                        {l.sku && (
+                          <div className="text-xs text-muted">
+                            <CopyValue value={l.sku} mono className="!text-xs" />
+                          </div>
+                        )}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-label">
+                          {l.product ? (
+                            <>
+                              <span aria-hidden>→</span>
+                              <span className="font-mono" title={l.product.name}>
+                                {l.product.sku}
                               </span>
-                            </span>
+                            </>
                           ) : (
-                            <span>
-                              <span
-                                className={`font-mono text-lg leading-tight font-semibold ${short ? "text-warn" : tone.text}`}
-                              >
-                                {cell.sellable}
-                              </span>{" "}
-                              <span className={`block text-xs ${short ? "text-warn" : "text-muted"}`}>
-                                {short
-                                  ? r("stock.shortNeeds", { need: l.quantity })
-                                  : r("stock.sellableLabel")}
-                              </span>
+                            <Link href="/products" className="text-warn hover:underline">
+                              {t("unmatched")}
+                            </Link>
+                          )}
+                          {l.productChoice && (
+                            <span
+                              className="rounded-full bg-hover px-1.5"
+                              title={l.productChoice.note ?? undefined}
+                              data-testid={`line-product-chosen-${l.id}`}
+                            >
+                              {r("lineProduct.chosenBadge")}
+                              {l.productChoice.note ? ` · ${l.productChoice.note}` : ""}
                             </span>
                           )}
                         </div>
-                      );
-                    })}
+                      </div>
+                    </div>
+                    <div className="flex gap-4 text-sm @2xl:contents">
+                      <div
+                        role="cell"
+                        className="font-mono @2xl:self-center @2xl:px-3 @2xl:py-3 @2xl:text-right"
+                      >
+                        <span className="mr-1 font-sans text-muted @2xl:hidden">{t("qty")}</span>
+                        {l.quantity}
+                      </div>
+                      <div
+                        role="cell"
+                        className="font-mono whitespace-nowrap @2xl:self-center @2xl:px-3 @2xl:py-3 @2xl:text-right"
+                      >
+                        <span className="mr-1 font-sans text-muted @2xl:hidden">{t("unitPrice")}</span>
+                        {money(l.unitPrice)}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 @2xl:contents">
+                      {data.connections.map((c) => {
+                        const tone = whTone(c.type);
+                        const linked = l.productId ? data.stock.get(l.productId) : undefined;
+                        const cell = linked?.get(c.id);
+                        const short = !!cell && cell.sellable < l.quantity;
+                        return (
+                          <div
+                            key={c.id}
+                            role="cell"
+                            className={`flex min-w-0 flex-col justify-center rounded-md border-t-[3px] px-3 py-2 text-left @2xl:rounded-none @2xl:border-t-0 @2xl:px-2 @2xl:py-3 @2xl:text-center ${tone.cell}`}
+                            title={
+                              cell
+                                ? r("stock.detail", {
+                                    free: cell.free,
+                                    physical: cell.physical,
+                                    reserved: cell.reserved,
+                                    source: cell.source,
+                                    age: format.relativeTime(cell.snapshotAt),
+                                  })
+                                : undefined
+                            }
+                          >
+                            <span className={`text-[12px] font-semibold @2xl:hidden ${tone.text}`}>
+                              {c.name}
+                            </span>
+                            {!linked?.has(c.id) || !cell ? (
+                              <span className="text-sm text-muted">
+                                <span className="font-mono">—</span>{" "}
+                                <span className="block text-xs">
+                                  {!linked?.has(c.id) ? r("stock.noLink") : r("stock.noSnapshot")}
+                                </span>
+                              </span>
+                            ) : (
+                              <span>
+                                <span
+                                  className={`font-mono text-lg leading-tight font-semibold ${short ? "text-warn" : tone.text}`}
+                                >
+                                  {cell.sellable}
+                                </span>{" "}
+                                <span
+                                  className={`block text-xs break-words ${short ? "text-warn" : "text-muted"}`}
+                                >
+                                  {short
+                                    ? r("stock.shortNeeds", { need: l.quantity })
+                                    : r("stock.sellableLabel")}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div
+                      role="cell"
+                      className="absolute top-2 right-2 @2xl:static @2xl:flex @2xl:items-center @2xl:justify-end @2xl:px-2"
+                    >
+                      {data.editable && data.canReview && (
+                        <LineProductPicker
+                          orderId={order.id}
+                          lineId={l.id}
+                          title={l.title}
+                          chosen={!!l.productChoice}
+                          qty={l.quantity}
+                        />
+                      )}
+                    </div>
                   </div>
-                  <div
-                    role="cell"
-                    className="absolute top-2 right-2 sm:static sm:flex sm:items-center sm:justify-end sm:px-2"
-                  >
-                    {data.editable && data.canReview && (
-                      <LineProductPicker
-                        orderId={order.id}
-                        lineId={l.id}
-                        title={l.title}
-                        chosen={!!l.productChoice}
-                        qty={l.quantity}
-                      />
-                    )}
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
             <dl className="mt-4 mb-0 ml-auto grid w-fit grid-cols-[max-content_max-content] gap-x-6 gap-y-1 text-right">
               <dt className="text-muted">{t("subtotal")}</dt>

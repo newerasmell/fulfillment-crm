@@ -29,7 +29,7 @@ export function MatchVariant({
           required
           placeholder={t("masterSku")}
           aria-label={t("masterSku")}
-          className={`${inputCls} min-h-10 w-40 font-mono`}
+          className={`${inputCls} w-40 font-mono`}
         />
         <button type="submit" disabled={linking} className={ghostButtonCls}>
           {t("link")}

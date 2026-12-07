@@ -104,7 +104,7 @@ export function BulkLabelBar() {
     <div
       role="region"
       aria-label={t("bulk.bar")}
-      className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-[14px] bg-dark px-4 py-3 text-white shadow-lg"
+      className="sticky bottom-4 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-card bg-dark px-4 py-3 text-white shadow-lg"
     >
       {selected.size > 0 && (
         <span className="font-semibold">{t("bulk.selected", { count: selected.size })}</span>
@@ -114,7 +114,7 @@ export function BulkLabelBar() {
           type="button"
           onClick={run}
           disabled={pending}
-          className="min-h-11 rounded-[10px] bg-white px-4 font-semibold text-ink hover:bg-accent-soft disabled:opacity-60"
+          className="min-h-11 md:min-h-9 rounded-ctl bg-white px-4 font-semibold text-ink hover:bg-accent-soft disabled:opacity-60"
         >
           {pending ? t("bulk.running") : t("bulk.print")}
         </button>
@@ -144,7 +144,7 @@ export function BulkLabelBar() {
           setAll(false);
           setJobs([]);
         }}
-        className="min-h-11 rounded-[10px] border border-white/30 px-4 hover:bg-white/10"
+        className="min-h-11 md:min-h-9 rounded-ctl border border-white/30 px-4 hover:bg-white/10"
       >
         {t("bulk.clear")}
       </button>

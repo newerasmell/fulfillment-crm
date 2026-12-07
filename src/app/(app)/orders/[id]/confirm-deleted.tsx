@@ -43,7 +43,7 @@ export function ConfirmDeletedByHand({ orderId, fulfillmentId }: { orderId: stri
         <button
           type="button"
           disabled={pending || note.trim().length < 5}
-          className="rounded-[8px] bg-block px-2 py-1 font-semibold text-white disabled:opacity-60"
+          className="rounded-ctl bg-block px-2 py-1 font-semibold text-white disabled:opacity-60"
           onClick={() =>
             start(async () => {
               setError(null);

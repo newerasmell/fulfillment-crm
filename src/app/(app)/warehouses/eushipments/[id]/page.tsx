@@ -160,7 +160,7 @@ export default async function EuShipmentsConnectionPage({
               key={m}
               href={hrefFor(m)}
               aria-current={m === tab ? "page" : undefined}
-              className={`min-h-11 rounded-t-[10px] px-3 py-2 text-sm font-semibold ${
+              className={`min-h-11 md:min-h-9 rounded-t-[10px] px-3 py-2 text-sm font-semibold ${
                 m === tab ? "bg-accent-soft text-accent-strong" : "text-ink hover:bg-hover"
               }`}
             >

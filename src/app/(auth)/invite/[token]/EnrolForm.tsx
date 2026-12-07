@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { enrolAction } from "@/app/actions/invitations";
 
 const input =
-  "min-h-11 w-full rounded-[10px] border border-line bg-surface px-3 outline-none focus:border-accent";
+  "min-h-11 md:min-h-9 w-full rounded-ctl border border-line bg-surface px-3 outline-none focus:border-accent";
 
 export function EnrolForm({
   token,
@@ -90,7 +90,7 @@ export function EnrolForm({
       <button
         type="submit"
         disabled={pending}
-        className="min-h-11 rounded-[10px] bg-accent font-semibold text-white hover:bg-accent-strong disabled:opacity-60"
+        className="min-h-11 md:min-h-9 rounded-ctl bg-accent font-semibold text-white hover:bg-accent-strong disabled:opacity-60"
       >
         {t("submit")}
       </button>

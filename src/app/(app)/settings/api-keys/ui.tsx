@@ -77,7 +77,7 @@ export function CreateApiKeyForm() {
       )}
       {key && (
         <div
-          className="flex flex-col gap-2 rounded-[10px] bg-warn-bg p-3"
+          className="flex flex-col gap-2 rounded-ctl bg-warn-bg p-3"
           role="status"
           data-testid="api-key-once"
         >

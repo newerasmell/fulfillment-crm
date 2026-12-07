@@ -288,7 +288,9 @@ async function Board({
     );
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
+    <div
+      className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${detail ? "xl:grid-cols-[minmax(0,1fr)_360px]" : ""}`}
+    >
       <Card className="min-w-0">
         {tabs}
         <div className="mt-3 flex flex-col gap-3">
@@ -306,7 +308,7 @@ async function Board({
                   <Link
                     href={hrefWith(BASE, { q: q || undefined }, { filter: f === "all" ? undefined : f })}
                     aria-current={filter === f ? "true" : undefined}
-                    className={`inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-[13px] ${
+                    className={`inline-flex min-h-10 md:min-h-9 items-center gap-1 rounded-full border px-3 text-[13px] ${
                       filter === f
                         ? "border-accent bg-accent-soft font-semibold text-accent-strong"
                         : "border-line"
@@ -331,13 +333,13 @@ async function Board({
                   <th className={thCls}>{t("col.product")}</th>
                   <th className={thCls}>{t("col.sku")}</th>
                   {board.connections.map((c) => (
-                    <th key={c.id} className={`${thCls} text-right normal-case`}>
+                    <th key={c.id} className={`${thCls} text-right whitespace-nowrap`}>
                       <ConnectionChip type={c.type} name={c.name} />
-                      <div className="mt-1 text-[11px] font-normal tracking-normal">{t("col.cellHint")}</div>
+                      <div className="mt-1 text-[11px] font-normal">{t("col.cellHint")}</div>
                     </th>
                   ))}
                   {board.stores.map((s) => (
-                    <th key={s.id} className={`${thCls} text-right`}>
+                    <th key={s.id} className={`${thCls} min-w-[180px] text-right whitespace-nowrap`}>
                       Shopify · {s.code}
                     </th>
                   ))}
@@ -352,7 +354,7 @@ async function Board({
                     data-testid={`stock-row-${r.sku}`}
                     className={selected === r.id ? "bg-accent-soft" : undefined}
                   >
-                    <td className={`${tdCls} ${r.isTester && r.parentProductId ? "pl-8" : ""}`}>
+                    <td className={`${tdCls} min-w-[200px] ${r.isTester && r.parentProductId ? "pl-8" : ""}`}>
                       <Link
                         href={hrefWith(BASE, { ...keep, page: String(page) }, { p: r.id })}
                         className="font-medium text-accent hover:underline"
@@ -381,7 +383,7 @@ async function Board({
                           </td>
                         );
                       return (
-                        <td key={c.id} className={`${tdCls} text-right`}>
+                        <td key={c.id} className={`${tdCls} text-right whitespace-nowrap`}>
                           <div className={`${monoCls} text-[15px] font-semibold`} title={t("sellable")}>
                             {cell.sellable}
                           </div>
@@ -457,14 +459,15 @@ async function Board({
         )}
         <Pager params={keep} page={page} total={board.total} />
       </Card>
-      <aside aria-label={t("panel.label")}>
-        <Card>
-          {!detail ? (
-            <p className="m-0 text-sm text-muted">{t("panel.empty")}</p>
-          ) : (
+      <aside aria-label={t("panel.label")} className={detail ? "" : "order-first"}>
+        {/* Without a chosen product the panel is a one-line hint above the table, not an empty column. */}
+        {!detail ? (
+          <p className="m-0 text-[13px] text-muted">{t("panel.empty")}</p>
+        ) : (
+          <Card>
             <ProductPanel detail={detail} />
-          )}
-        </Card>
+          </Card>
+        )}
       </aside>
     </div>
   );
@@ -832,7 +835,7 @@ async function Notices({ ctx, tabs }: { ctx: Ctx; tabs: React.ReactNode }) {
   ]);
   const notices = alerts.filter((a) => NOTICE_KINDS.has(a.kind));
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_380px]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
       <Card>
         {tabs}
         {notices.length === 0 ? (
@@ -840,7 +843,7 @@ async function Notices({ ctx, tabs }: { ctx: Ctx; tabs: React.ReactNode }) {
         ) : (
           <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0" aria-label={t("notices.label")}>
             {notices.map((a) => (
-              <li key={a.id} className="rounded-[10px] border border-line p-3">
+              <li key={a.id} className="rounded-ctl border border-line p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">{t(`notices.kind.${a.kind}`)}</span>
                   <span className="text-xs text-muted">{format.relativeTime(a.createdAt, new Date())}</span>

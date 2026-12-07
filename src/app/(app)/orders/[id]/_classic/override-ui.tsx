@@ -58,7 +58,7 @@ function Option({
   const t = useTranslations("override");
   return (
     <label
-      className={`flex cursor-pointer flex-col gap-1 rounded-[10px] border px-3 py-2 ${checked ? "border-accent bg-accent-soft" : "border-line"}`}
+      className={`flex cursor-pointer flex-col gap-1 rounded-ctl border px-3 py-2 ${checked ? "border-accent bg-accent-soft" : "border-line"}`}
       data-testid={`warehouse-option-${o.name}`}
     >
       <span className="flex flex-wrap items-center gap-2">
@@ -395,7 +395,7 @@ export function CancelCanaryConfirm({ requestId }: { requestId: string }) {
           aria-labelledby="cancel-canary-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-3 rounded-[14px] bg-surface p-5 shadow-xl">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-3 rounded-card bg-surface p-4 shadow-xl">
             <h2 id="cancel-canary-title" className="m-0 text-lg font-semibold">
               {t("canary.title")}
             </h2>
@@ -414,7 +414,7 @@ export function CancelCanaryConfirm({ requestId }: { requestId: string }) {
               <button
                 type="button"
                 onClick={() => setDialog(null)}
-                className="min-h-11 rounded-[10px] border border-line px-4 hover:bg-hover"
+                className="min-h-11 md:min-h-9 rounded-ctl border border-line px-4 hover:bg-hover"
               >
                 {t("canary.cancel")}
               </button>
@@ -429,7 +429,7 @@ export function CancelCanaryConfirm({ requestId }: { requestId: string }) {
                     router.refresh();
                   })
                 }
-                className="min-h-11 rounded-[10px] bg-block px-4 font-semibold text-white disabled:opacity-60"
+                className="min-h-11 md:min-h-9 rounded-ctl bg-block px-4 font-semibold text-white disabled:opacity-60"
               >
                 {t("canary.confirm")}
               </button>
@@ -505,7 +505,7 @@ export function WarehouseCancelButton({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
           <form
-            className="flex w-full max-w-lg flex-col gap-3 rounded-[14px] bg-surface p-4 shadow-lg"
+            className="flex w-full max-w-lg flex-col gap-3 rounded-card bg-surface p-4 shadow-lg"
             onSubmit={(e) => {
               e.preventDefault();
               submit();

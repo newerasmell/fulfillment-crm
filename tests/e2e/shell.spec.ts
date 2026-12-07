@@ -72,3 +72,66 @@ test("header: warehouse scope, create menu, Ctrl K search, language switch", asy
   await page.getByRole("menuitemradio", { name: "Български" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Начало");
 });
+
+test("on a phone the menu is a drawer behind ☰", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/orders");
+  const nav = page.getByRole("navigation", { name: "Основна навигация" });
+  const menu = page.getByRole("button", { name: "Отвори менюто" });
+  await expect(nav).toBeHidden();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.click();
+  await expect(nav).toBeVisible();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "Затвори менюто" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(nav).toBeHidden();
+  await expect(menu).toBeFocused();
+  await menu.click();
+  await nav.getByRole("link", { name: "Начало", exact: true }).click();
+  await expect(page).toHaveURL("/");
+  await expect(nav).toBeHidden();
+  // The page starts right under the header and nothing scrolls sideways.
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(390);
+});
+
+test("profile menu: dark theme and the previous look are per browser and survive a reload", async ({
+  page,
+  context,
+}) => {
+  await login(page);
+  const html = page.locator("html");
+  const menu = page.getByRole("button", { name: "Профил и език" });
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(html).toHaveAttribute("data-ui", "new");
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Тъмна" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Стар" }).click();
+  await expect(html).toHaveAttribute("data-ui", "classic");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(html).toHaveAttribute("data-ui", "classic");
+  // "Според системата" follows the operating system, resolved before the page paints.
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Нов" }).click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Според системата" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark"); // at once, and still after the refresh
+  await page.waitForLoadState("networkidle");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  // Back to the defaults for the tests after this one (the session cookie stays).
+  for (const name of ["ui-theme", "ui-style"]) await context.clearCookies({ name });
+  await page.reload();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(html).toHaveAttribute("data-ui", "new");
+});

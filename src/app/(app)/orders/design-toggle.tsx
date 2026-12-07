@@ -25,7 +25,7 @@ export function DesignToggle({ current }: { current: OrderDesign }) {
       aria-checked={current === d}
       disabled={pending}
       onClick={() => pick(d)}
-      className={`inline-flex items-center gap-1.5 rounded-[8px] px-3 py-1.5 text-[13px] font-medium ${
+      className={`inline-flex items-center gap-1.5 rounded-ctl px-3 py-1.5 text-[13px] font-medium ${
         current === d ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink"
       }`}
     >
@@ -41,7 +41,7 @@ export function DesignToggle({ current }: { current: OrderDesign }) {
         <div
           role="radiogroup"
           aria-labelledby="design-toggle-label"
-          className={`inline-flex items-center gap-0.5 rounded-[10px] bg-[#ebebe6] p-[3px] ${pending ? "opacity-60" : ""}`}
+          className={`inline-flex items-center gap-0.5 rounded-ctl bg-line-soft p-[3px] ${pending ? "opacity-60" : ""}`}
         >
           {opt("classic", t("classic"))}
           {opt(

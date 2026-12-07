@@ -14,14 +14,14 @@ export function AccountSwitcher({
 }) {
   const [pending, start] = useTransition();
   return (
-    <label className="mb-2 flex min-h-12 w-full flex-col gap-0.5 rounded-[10px] border border-line bg-bg px-2.5 py-2">
-      <span className="text-[11px] tracking-wider text-muted uppercase">{label}</span>
+    <label className="flex w-full flex-col gap-0 rounded-ctl border border-line bg-surface-2 px-2.5 py-1.5 hover:border-line-strong">
+      <span className="text-[12px] text-muted">{label}</span>
       <select
         aria-label={label}
         value={current}
         disabled={pending}
         onChange={(e) => start(() => switchAccountAction(e.target.value))}
-        className="w-full cursor-pointer appearance-none bg-transparent font-semibold text-ink outline-none"
+        className="w-full cursor-pointer truncate appearance-none bg-transparent pr-4 font-semibold text-ink outline-none"
       >
         {accounts.map((a) => (
           <option key={a.accountId} value={a.accountId}>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
+import { Icon } from "@/components/icons";
 import { inputCls } from "@/components/ui/form";
 import type { StoreGroups } from "@/server/store-preferences";
 
@@ -72,7 +73,7 @@ export function StoreSelect({
     if (!shown.length) return null;
     return (
       <div className="flex flex-col gap-2" data-testid={testId}>
-        {title && <span className="text-xs font-semibold uppercase tracking-wide text-muted">{title}</span>}
+        {title && <span className="text-xs font-semibold text-muted">{title}</span>}
         {shown.map((g) => (
           <div key={g.lineId ?? "none"} className="flex flex-col gap-0.5">
             <span className="text-xs font-semibold text-muted">{g.line ?? t("noLine")}</span>
@@ -120,11 +121,11 @@ export function StoreSelect({
         data-testid="store-filter"
       >
         <span className="truncate">{label}</span>
-        <span aria-hidden>▾</span>
+        <Icon name="chevronDown" size={14} className="shrink-0 text-muted" />
       </button>
       {open && (
         <div
-          className="absolute z-30 mt-1 flex max-h-[28rem] w-80 flex-col gap-3 overflow-auto rounded-[10px] border border-line bg-surface p-3 shadow-lg"
+          className="absolute z-30 mt-1 flex max-h-[28rem] w-80 flex-col gap-3 overflow-auto rounded-ctl border border-line bg-surface p-3 shadow-lg"
           role="group"
           aria-label={t("title")}
           id="store-filter-menu"
@@ -140,7 +141,7 @@ export function StoreSelect({
             <>
               {section(t("myStores"), (id) => mineSet.has(id), "store-filter-mine")}
               <details open={nameOf.has(current) && !mineSet.has(current)}>
-                <summary className="cursor-pointer text-xs font-semibold uppercase tracking-wide text-muted">
+                <summary className="cursor-pointer text-xs font-semibold text-muted">
                   {t("otherStores")}
                 </summary>
                 <div className="mt-2">{section("", (id) => !mineSet.has(id), "store-filter-others")}</div>

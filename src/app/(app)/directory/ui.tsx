@@ -53,7 +53,7 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
           setDone(false);
         }
       }}
-      className="inline-flex min-h-8 items-center rounded-[8px] border border-line bg-surface px-2 text-xs hover:bg-hover"
+      className="inline-flex min-h-8 items-center rounded-ctl border border-line bg-surface px-2 text-xs hover:bg-hover"
     >
       {done ? t("copied") : t("copy")}
     </button>

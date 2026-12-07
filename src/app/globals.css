@@ -2,10 +2,190 @@
 
 /* Design tokens — docs/DESIGN.md "Tokens". Use these names, never raw hex in components. */
 @theme {
+  /* Style B "плътен оперативен" (UI redesign, docs/DESIGN.md "Tokens"). */
+  --color-bg: #eef0f3;
+  --color-surface: #ffffff;
+  --color-surface-2: #f6f7f9;
+  --color-line: #d9dde3;
+  --color-line-soft: #e8ebef;
+  --color-line-strong: #b9c0ca;
+  --color-hover: #f1f3f6;
+  --color-ink: #111418;
+  --color-ink-2: #3a4049;
+  --color-muted: #575e69;
+  --color-label: #5d6470;
+  --color-accent: #1f4fd1;
+  --color-accent-soft: #e5ecfc;
+  --color-accent-strong: #163c9f;
+  --color-fhb: #5b3cc4;
+  --color-fhb-chip: #efeafb;
+  --color-fhb-text: #4a2fa8;
+  --color-eu: #1f9a96;
+  --color-eu-chip: #e2f3f2;
+  --color-eu-text: #136b68;
+  --color-ok: #17663b;
+  --color-ok-bg: #e3f2e9;
+  --color-warn: #934204;
+  --color-warn-bg: #fcefe1;
+  --color-block: #a2190f;
+  --color-block-bg: #fbe7e5;
+  --color-dark: #111418;
+  /* Product line identity (P5-00): never a status or warehouse colour; always shown with the line name. */
+  --color-pl-rose: #b4236b;
+  --color-pl-rose-chip: #fbe9f2;
+  --color-pl-slate: #44505e;
+  --color-pl-slate-chip: #eceff3;
+  --color-pl-brown: #7a4e2d;
+  --color-pl-brown-chip: #f4ece4;
+  --color-pl-olive: #5a6514;
+  --color-pl-olive-chip: #f1f3df;
+  --color-pl-ink: #3c3c43;
+  --color-pl-ink-chip: #ededea;
+
+  --radius-card: 6px;
+  --radius-ctl: 5px;
+  --radius-pill: 999px;
+
+  --font-sans: var(--font-plex), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  /* Standard Cyrillic letter shapes: with lang="bg" the font would switch to its Bulgarian forms. */
+  font-feature-settings: "locl" 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Base rules live in the base layer, so a utility class on an element wins (one marked exception below). */
+@layer base {
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+  /* Every other row tinted, so the eye keeps its row across wide tables (style B). Rows that carry
+     their own background (selected, highlighted) keep it. */
+  :root:not([data-ui="classic"]) main tbody tr:nth-child(even):not([class*="bg-"]) > td {
+    background: var(--color-surface-2);
+  }
+  main tbody tr:not([class*="bg-"]):hover > td {
+    background: color-mix(in srgb, var(--color-accent) 6%, var(--color-surface));
+  }
+  /* Status and company chips in table cells never break over two lines. */
+  main td .rounded-full {
+    white-space: nowrap;
+  }
+  /* One arrow for every native select (the filters had two kinds). */
+  /* padding-right is !important on purpose: the px-* utilities on selects would hide the arrow. Opt out with
+     .appearance-none. */
+  select:not([multiple]):not(.appearance-none) {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23575e69' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    padding-right: 30px !important;
+  }
+  ::placeholder {
+    color: var(--color-muted);
+    opacity: 0.85;
+    text-transform: none;
+  }
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------
+   Appearance (profile menu): theme light / dark / system, and "Стар вид" while the redesign is
+   tried out. Set on <html> by the root layout from the ui-theme / ui-style cookies
+   (src/components/shell/appearance.ts). Unlayered on purpose: these must win over utilities.
+   --------------------------------------------------------------------------------------------- */
+
+/* Dark theme: the same style B at night. Warehouse identity stays violet / teal, lighter. "Според системата"
+   is resolved to dark or light on <html> before first paint (inline script in layout.tsx), so the dark values
+   live in this one block only. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: #0e1013;
+  --color-surface: #171a1f;
+  --color-surface-2: #1c2026;
+  --color-line: #2d333c;
+  --color-line-soft: #242930;
+  --color-line-strong: #46505c;
+  --color-hover: #21262e;
+  --color-ink: #e6e8eb;
+  --color-ink-2: #c6cad1;
+  --color-muted: #9ca3ad;
+  --color-label: #939ba6;
+  --color-accent: #3a60d6; /* fill: white label ≥ 4.5:1; accent text uses the lighter colour below */
+  --color-accent-soft: #1b2645;
+  --color-accent-strong: #b3c4ff;
+  --color-fhb: #9c84f0;
+  --color-fhb-chip: #2a2142;
+  --color-fhb-text: #cdbfff;
+  --color-eu: #3cc2bd;
+  --color-eu-chip: #13302f;
+  --color-eu-text: #93e2de;
+  --color-ok: #86d6a6;
+  --color-ok-bg: #14291c;
+  --color-warn: #f2b37c;
+  --color-warn-bg: #352313;
+  --color-block: #f5a199;
+  --color-block-bg: #3a1714;
+  --color-dark: #262b33;
+}
+/* In the dark the status colours are light (for text); solid status buttons keep a deep fill so their
+   white label stays readable, and white buttons on the dark bars keep dark text. */
+:root[data-theme="dark"] .bg-ok.text-white {
+  background-color: #1f7a46;
+}
+:root[data-theme="dark"] .bg-warn.text-white {
+  background-color: #a84d0a;
+}
+:root[data-theme="dark"] .bg-block.text-white {
+  background-color: #b42318;
+}
+:root[data-theme="dark"] .bg-white.text-ink {
+  color: #111418;
+}
+:root[data-theme="dark"] .bg-white.text-ink:hover {
+  background-color: #e5ecfc;
+}
+/* Accent as text (links, active tab) needs a lighter blue than the button fill. */
+:root[data-theme="dark"] .text-accent {
+  color: #8fa8ff;
+}
+/* accent-strong is a light text colour in the dark; as a hover fill under white text keep it deep. */
+:root[data-theme="dark"] .text-white.hover\:bg-accent-strong:hover {
+  background-color: #2f55c4;
+}
+:root[data-theme="dark"] .bg-\[\#26262B\] {
+  background-color: #39404b;
+}
+/* "Стар вид": the look before the redesign (palette, Inter, radii, roomy controls, capital table heads),
+   for side-by-side trying. The layout fixes (menu, phone drawer, tables) stay in both. Light only. */
+:root[data-ui="classic"] {
+  color-scheme: light;
   --color-bg: #f6f6f3;
   --color-surface: #ffffff;
+  --color-surface-2: #ffffff;
   --color-line: #e4e4df;
   --color-line-soft: #efefea;
+  --color-line-strong: #c9cfea;
   --color-hover: #f3f3ef;
   --color-ink: #17171a;
   --color-ink-2: #3c3c43;
@@ -27,37 +207,34 @@
   --color-block: #a51c12;
   --color-block-bg: #fdecea;
   --color-dark: #17171a;
-  /* Product line identity (P5-00): never a status or warehouse colour; always shown with the line name. */
-  --color-pl-rose: #b4236b;
-  --color-pl-rose-chip: #fbe9f2;
-  --color-pl-slate: #44505e;
-  --color-pl-slate-chip: #eceff3;
-  --color-pl-brown: #7a4e2d;
-  --color-pl-brown-chip: #f4ece4;
-  --color-pl-olive: #5a6514;
-  --color-pl-olive-chip: #f1f3df;
-  --color-pl-ink: #3c3c43;
-  --color-pl-ink-chip: #ededea;
-
   --radius-card: 12px;
-  --radius-pill: 999px;
-
+  --radius-ctl: 10px;
   --font-sans: var(--font-inter), system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
 }
-
-html,
-body {
-  background: var(--color-bg);
-  color: var(--color-ink);
+:root[data-ui="classic"] body {
+  font-feature-settings: normal;
 }
-
-body {
-  font-family: var(--font-sans);
-  font-size: 14px;
+@media (min-width: 48rem) {
+  :root[data-ui="classic"] .min-h-11.md\:min-h-9 {
+    min-height: 2.75rem;
+  }
+  :root[data-ui="classic"] .min-h-10.md\:min-h-9,
+  :root[data-ui="classic"] .md\:min-h-8 {
+    min-height: 2.5rem;
+  }
+  :root[data-ui="classic"] .h-10.md\:h-9 {
+    height: 2.5rem;
+  }
+  :root[data-ui="classic"] .md\:size-9 {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
 }
-
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+:root[data-ui="classic"] main th {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+:root[data-ui="classic"] main td {
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
 }

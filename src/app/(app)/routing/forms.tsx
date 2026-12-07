@@ -77,7 +77,7 @@ export function RuleForm({
         <span className="text-xs text-muted">{t("storesHint")}</span>
         <div className="flex flex-wrap gap-3">
           {stores.map((s) => (
-            <label key={s.id} className="flex min-h-10 items-center gap-2 text-sm">
+            <label key={s.id} className="flex min-h-10 md:min-h-9 items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 name="storeIds"
@@ -137,7 +137,7 @@ export function RuleForm({
         {t("deliveryPointPolicy")}
         <input name="deliveryPointPolicy" defaultValue={values.deliveryPointPolicy} className={inputCls} />
       </label>
-      <label className="flex min-h-11 items-center gap-2 text-sm" htmlFor={`requireStock-${key}`}>
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2 text-sm" htmlFor={`requireStock-${key}`}>
         <input
           id={`requireStock-${key}`}
           type="checkbox"
@@ -146,7 +146,7 @@ export function RuleForm({
         />
         {t("requireStock")}
       </label>
-      <label className="flex min-h-11 items-center gap-2 text-sm" htmlFor={`enabled-${key}`}>
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2 text-sm" htmlFor={`enabled-${key}`}>
         <input id={`enabled-${key}`} type="checkbox" name="enabled" defaultChecked={values.enabled} />
         {t("enabled")}
       </label>

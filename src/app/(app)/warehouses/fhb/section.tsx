@@ -28,7 +28,7 @@ export async function FhbConnectionsSection({ ctx }: { ctx: AccountContext }) {
               const products = c.fhbSyncStates.find((s) => s.resource === "products");
               const failing = c.fhbSyncStates.filter((s) => s.lastError).length;
               return (
-                <li key={c.id} className="rounded-[var(--radius-card)] border border-line p-4">
+                <li key={c.id} className="rounded-card border border-line p-4">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
                       href={`/warehouses/fhb/${c.id}`}

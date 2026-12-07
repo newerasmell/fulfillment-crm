@@ -41,9 +41,9 @@ export async function AiCard({ actor, orderId }: { actor: ScopedActor; orderId: 
   // Colour by confidence (owner request 2026-11-05): ≥ 80 % green, 50–79 % amber, below 50 % red; none = neutral.
   const tone = !s ? "none" : s.confidence >= 0.8 ? "high" : s.confidence >= 0.5 ? "mid" : "low";
   const TONE = {
-    high: { card: "border-[#b9e0c7] bg-[#e9f6ee] text-[#103d24]", pill: "bg-ok text-white" },
-    mid: { card: "border-[#f0d9ad] bg-[#fdf6e9] text-[#4a2a05]", pill: "bg-[#b45309] text-white" },
-    low: { card: "border-[#f3c3be] bg-block-bg text-[#5a120c]", pill: "bg-block text-white" },
+    high: { card: "border-ok/30 bg-ok-bg text-ink", pill: "bg-ok text-white" },
+    mid: { card: "border-warn/30 bg-warn-bg text-ink", pill: "bg-warn text-white" },
+    low: { card: "border-block/30 bg-block-bg text-ink", pill: "bg-block text-white" },
     none: { card: "border-line bg-surface text-ink", pill: "bg-hover text-ink" },
   }[tone];
   return (
@@ -51,7 +51,7 @@ export async function AiCard({ actor, orderId }: { actor: ScopedActor; orderId: 
       aria-label={t("card.title")}
       data-testid="ai-card"
       data-tone={tone}
-      className={`rounded-[var(--radius-card)] border p-5 ${TONE.card}`}
+      className={`rounded-card border p-4 ${TONE.card}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-base font-semibold">✦ {t("card.title")}</h2>
@@ -75,9 +75,7 @@ export async function AiCard({ actor, orderId }: { actor: ScopedActor; orderId: 
           <p className="m-0">{s.explanationBg}</p>
           {s.fixes.length > 0 && (
             <div>
-              <h3 className="m-0 text-xs font-semibold tracking-wide opacity-75 uppercase">
-                {t("card.fixes")}
-              </h3>
+              <h3 className="m-0 text-xs font-semibold opacity-75">{t("card.fixes")}</h3>
               <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 text-sm">
                 {s.fixes.map((f) => (
                   <li key={f.field}>

@@ -3,6 +3,8 @@
     "name": "Fulfillment CRM"
   },
   "nav": {
+    "openMenu": "Отвори менюто",
+    "closeMenu": "Затвори менюто",
     "label": "Основна навигация",
     "account": "Фирма",
     "home": "Начало",
@@ -54,6 +56,11 @@
     "LIVE": "На живо"
   },
   "header": {
+    "theme": "Тема",
+    "themeNewOnly": "само за новия вид",
+    "themes": { "light": "Светла", "dark": "Тъмна", "system": "Според системата" },
+    "uiStyle": "Вид (докато се изпробва)",
+    "uiStyles": { "new": "Нов", "classic": "Стар" },
     "search": "Търсене",
     "searchPlaceholder": "Поръчка, товарителница, клиент, телефон, SKU, EAN…",
     "scope": "Склад",

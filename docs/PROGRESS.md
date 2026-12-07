@@ -728,6 +728,27 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   upgrade brief. Also: „Системни задачи“ dead letters now show the failed job's own error (pg-boss keeps it on the
   source job; the page read the empty copy) and the FHB sync resource; a time-dependent FHB test pinned to its dates.
 
+- 2026-12-07 UI redesign (branch claude/ui-redesign), step 1 of the screen-by-screen work: audit of the current
+  look (screenshots on synthetic data, not committed), three style directions shown to the owner as a clickable
+  mock-up, owner chose B "плътен оперативен" with 14px text and low rows. Foundation slice done: style B tokens
+  and base rules (globals.css), IBM Plex Sans, compact shared controls (form.ts, radii, 36px controls on md+),
+  new shell (sticky sidebar with own scroll, phone drawer behind ☰, one-line menu items, compact mode card and
+  header), sentence-case labels. No page moved, no function removed; business logic untouched. Next slices:
+  order detail (items table), orders list filters, stock board, warehouse mirrors, then the remaining screens.
+- 2026-12-07 UI redesign, screens: order detail items table (product column keeps its width, warehouse
+  heads in normal case and wrapping; CopyValue no longer breaks a word in half), orders list (full-width search
+  on phones, one chevron on the store filter, count pills, rows on one line with sideways scroll), stock boards
+  (CRM and FHB: no empty side column without a chosen product, warehouse heads on one line, Shopify column wide
+  enough for the mismatch reason), Начало (denser attention and today cards, one row on desktop), grid tracks and
+  cards may shrink (no page scrolls sideways on a 390px phone: checked on every menu page with all seeded
+  accounts), the menu scrolls to the current page. Known, not from the redesign: e2e stores-edit.spec.ts step
+  "archived store is an option in the orders store filter" fails on main too (the filter became a custom menu).
+- 2026-12-07 UI redesign, extras asked by the owner: dark theme (profile menu: Светла / Тъмна / Според
+  системата, cookie per browser, default light); temporary "Вид: Нов / Стар" switch in the profile menu so the
+  team can compare with the previous look while testing (remove it once settled); Next.js 16.4.3 → 16.4.6
+  (security advisories for <=16.4.4; eslint-config-next to match). `pnpm audit --prod` still lists cross-spawn
+  and effect (transitive, not used by our code) — left for a separate dependency update.
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —

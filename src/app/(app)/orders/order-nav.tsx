@@ -50,7 +50,7 @@ export function OrderNav({
     return () => window.removeEventListener("keydown", onKey);
   }, [newer, older, router, query]);
   const btn =
-    "inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-line bg-surface text-lg hover:bg-hover";
+    "inline-flex h-10 md:h-9 w-10 items-center justify-center rounded-ctl border border-line bg-surface text-lg hover:bg-hover";
   const off = `${btn} pointer-events-none opacity-40`;
   return (
     <div className="flex items-center gap-1" data-testid="order-nav">
