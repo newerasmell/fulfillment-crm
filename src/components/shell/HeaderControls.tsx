@@ -219,6 +219,7 @@ export function ProfileMenu({
           (value === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
         d.dataset.theme = dark ? "dark" : "light";
       }
+      setOpen(false);
       router.refresh();
     });
   const radio = (checked: boolean, label: string, onClick: () => void, key: string, disabled = false) => (
