@@ -10,7 +10,7 @@ import { AccountSwitcher } from "./AccountSwitcher";
 import { CompanySwitcher } from "./CompanySwitcher";
 import { LineSwitcher } from "./LineSwitcher";
 import { lineColor } from "@/server/lines/colors";
-import { CreateMenu, ProfileMenu, ScopeControl, SearchBox } from "./HeaderControls";
+import { AppearanceToggles, CreateMenu, ProfileMenu, ScopeControl, SearchBox } from "./HeaderControls";
 import { Icon } from "@/components/icons";
 import { NAV_GROUPS, NAV_HOME } from "./nav";
 import { NavDrawer, MenuButton } from "./NavDrawer";
@@ -131,19 +131,23 @@ export async function Shell({ ctx, children }: { ctx: AccountContext; children: 
       <header className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2 md:px-6">
         <MenuButton label={t("openMenu")} />
         <SearchBox />
-        <ScopeControl scope={scope} />
-        <CreateMenu
-          manualShipment={can(ctx.role, "orders.fulfill")}
-          stockReceipt={can(ctx.role, "inbound.manage")}
-        />
-        <Link
-          href="/alerts"
-          aria-label={th("notifications")}
-          className="flex size-11 items-center justify-center rounded-ctl border border-line bg-surface text-ink hover:bg-hover md:size-9"
-        >
-          <Icon name="bell" />
-        </Link>
-        <ProfileMenu name={ctx.user.name} locale={locale} theme={look.theme} ui={look.ui} />
+        {/* Everything else sits on the right; on phones it wraps to its own row. */}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <ScopeControl scope={scope} />
+          <CreateMenu
+            manualShipment={can(ctx.role, "orders.fulfill")}
+            stockReceipt={can(ctx.role, "inbound.manage")}
+          />
+          <AppearanceToggles theme={look.theme} ui={look.ui} />
+          <Link
+            href="/alerts"
+            aria-label={th("notifications")}
+            className="flex size-11 items-center justify-center rounded-ctl border border-line bg-surface text-ink hover:bg-hover md:size-9"
+          >
+            <Icon name="bell" />
+          </Link>
+          <ProfileMenu name={ctx.user.name} locale={locale} theme={look.theme} ui={look.ui} />
+        </div>
       </header>
       <main className="flex min-w-0 flex-col gap-4 px-4 pt-4 pb-10 md:px-6 md:pt-5">{children}</main>
     </NavDrawer>

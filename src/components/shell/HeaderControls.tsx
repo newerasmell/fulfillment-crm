@@ -151,7 +151,7 @@ export function SearchBox() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex min-h-11 min-w-0 flex-[1_1_220px] items-center gap-2 rounded-ctl border border-line bg-surface-2 px-3 text-left text-muted hover:border-line-strong md:min-h-9 md:max-w-[440px]"
+        className="flex min-h-11 min-w-0 flex-[1_1_220px] items-center gap-2 rounded-ctl border border-line bg-surface-2 px-3 text-left text-muted hover:border-line-strong md:min-h-9 md:max-w-[560px]"
       >
         <Icon name="search" size={16} />
         <span className="flex-1 truncate">{t("searchPlaceholder")}</span>
@@ -292,5 +292,101 @@ export function ProfileMenu({
         </div>
       )}
     </div>
+  );
+}
+
+/** <html> attributes the CSS reads (layout.tsx sets them first); kept outside components on purpose. */
+function readHtmlAppearance() {
+  const d = document.documentElement.dataset;
+  return { theme: d.theme, themePref: d.themePref, ui: d.ui };
+}
+function writeHtmlAppearance(kind: "theme" | "ui", value: string) {
+  const d = document.documentElement.dataset;
+  if (kind === "ui") {
+    d.ui = value;
+    return;
+  }
+  d.themePref = value;
+  const dark =
+    value === "dark" || (value === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  d.theme = dark ? "dark" : "light";
+}
+function restoreHtmlAppearance(v: ReturnType<typeof readHtmlAppearance>) {
+  const d = document.documentElement.dataset;
+  if (v.theme) d.theme = v.theme;
+  if (v.themePref) d.themePref = v.themePref;
+  if (v.ui) d.ui = v.ui;
+}
+
+/** Theme and look switches right in the header (also in the profile menu), so nobody has to hunt for them. */
+export function AppearanceToggles({ theme, ui }: { theme: Theme; ui: UiStyle }) {
+  const t = useTranslations("header");
+  const router = useRouter();
+  const [, start] = useTransition();
+  const [cur, setCur] = useState({ theme, ui });
+  // The profile menu can change the same settings: follow the server's values after a refresh.
+  const [prev, setPrev] = useState({ theme, ui });
+  if (prev.theme !== theme || prev.ui !== ui) {
+    setPrev({ theme, ui });
+    setCur({ theme, ui });
+  }
+  // Show the choice at once (outside the transition), then save it; a failed save puts the old one back.
+  const apply = (kind: "theme" | "ui", value: string) => {
+    const before = readHtmlAppearance();
+    const prevCur = cur;
+    writeHtmlAppearance(kind, value);
+    setCur((c) => (kind === "ui" ? { ...c, ui: value as UiStyle } : { ...c, theme: value as Theme }));
+    start(async () => {
+      try {
+        await setAppearanceAction(kind, value);
+        router.refresh();
+      } catch {
+        restoreHtmlAppearance(before);
+        setCur(prevCur);
+      }
+    });
+  };
+  const order: Theme[] = ["light", "dark", "system"];
+  const next = order[(order.indexOf(cur.theme) + 1) % order.length]!;
+  const themeIcon = cur.theme === "dark" ? "moon" : cur.theme === "system" ? "monitor" : "sun";
+  const classic = cur.ui === "classic";
+  const themeLabel = classic
+    ? `${t("theme")}: ${t(`themes.${cur.theme}`)} (${t("themeNewOnly")})`
+    : `${t("theme")}: ${t(`themes.${cur.theme}`)} → ${t(`themes.${next}`)}`;
+  return (
+    <>
+      <div
+        role="group"
+        aria-label={t("uiStyle")}
+        title={t("uiStyle")}
+        className="flex items-center gap-0.5 rounded-ctl border border-line bg-surface-2 p-0.5"
+      >
+        {(["new", "classic"] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={cur.ui === v}
+            onClick={() => cur.ui !== v && apply("ui", v)}
+            className={`flex min-h-10 items-center rounded-[4px] px-2.5 text-[13px] whitespace-nowrap md:min-h-[30px] ${
+              cur.ui === v
+                ? "bg-surface font-semibold text-ink shadow-[0_0_0_1px_var(--color-line)]"
+                : "text-muted"
+            }`}
+          >
+            {t(`uiStyles.${v}`)}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => !classic && apply("theme", next)}
+        aria-disabled={classic || undefined}
+        aria-label={themeLabel}
+        title={themeLabel}
+        className="flex size-11 items-center justify-center rounded-ctl border border-line bg-surface text-ink hover:bg-hover aria-disabled:cursor-not-allowed aria-disabled:text-muted md:size-9"
+      >
+        <Icon name={themeIcon} />
+      </button>
+    </>
   );
 }

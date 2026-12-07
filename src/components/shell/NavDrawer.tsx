@@ -90,7 +90,7 @@ export function NavDrawer({
           </button>
           <div
             ref={scroller}
-            className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-3 [scrollbar-width:thin]"
+            className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-3 [scrollbar-color:transparent_transparent] [scrollbar-width:thin] focus-within:[scrollbar-color:var(--color-line-strong)_transparent] hover:[scrollbar-color:var(--color-line-strong)_transparent]"
           >
             {nav}
           </div>
