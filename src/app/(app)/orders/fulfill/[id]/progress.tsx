@@ -120,14 +120,14 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
           {error}
         </p>
       )}
-      <div className="overflow-x-auto rounded-[var(--radius-card)] border border-line bg-surface">
+      <div className="overflow-x-auto rounded-card border border-line bg-surface">
         <table className="w-full border-collapse" aria-label={t("results")}>
           <thead>
             <tr>
               {["order", "customer", "warehouse", "result", "details", "actions"].map((h) => (
                 <th
                   key={h}
-                  className="border-b border-line px-3 py-2 text-left text-[12px] font-semibold tracking-wide text-label uppercase"
+                  className="border-b border-line px-3 py-2 text-left text-[12px] font-semibold text-label"
                 >
                   {t(`col.${h}`)}
                 </th>
@@ -195,7 +195,7 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
                         type="button"
                         disabled={busy}
                         onClick={() => openCanary(r)}
-                        className="min-h-10 rounded-[10px] bg-accent px-3 font-semibold text-white disabled:opacity-60"
+                        className="min-h-10 md:min-h-9 rounded-ctl bg-accent px-3 font-semibold text-white disabled:opacity-60"
                       >
                         {t("canary.review")}
                       </button>
@@ -205,7 +205,7 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
                         type="button"
                         disabled={busy}
                         onClick={() => retry(r, true)}
-                        className="min-h-10 rounded-[10px] bg-warn px-3 font-semibold text-white disabled:opacity-60"
+                        className="min-h-10 md:min-h-9 rounded-ctl bg-warn px-3 font-semibold text-white disabled:opacity-60"
                       >
                         {t("ackAndSend")}
                       </button>
@@ -215,7 +215,7 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
                         type="button"
                         disabled={busy}
                         onClick={() => retry(r, false)}
-                        className="min-h-10 rounded-[10px] border border-line px-3 hover:bg-hover disabled:opacity-60"
+                        className="min-h-10 md:min-h-9 rounded-ctl border border-line px-3 hover:bg-hover disabled:opacity-60"
                       >
                         {t("retry")}
                       </button>
@@ -234,7 +234,7 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
           aria-labelledby="canary-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-3 rounded-[14px] bg-surface p-5 shadow-xl">
+          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col gap-3 rounded-card bg-surface p-4 shadow-xl">
             <h2 id="canary-title" className="m-0 text-lg font-semibold">
               {t("canary.title")}
             </h2>
@@ -253,7 +253,7 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
               <button
                 type="button"
                 onClick={() => setDialog(null)}
-                className="min-h-11 rounded-[10px] border border-line px-4 hover:bg-hover"
+                className="min-h-11 md:min-h-9 rounded-ctl border border-line px-4 hover:bg-hover"
               >
                 {t("canary.cancel")}
               </button>
@@ -261,7 +261,7 @@ export function FulfillProgress({ initial, canConfirm }: { initial: BatchView; c
                 type="button"
                 disabled={busy || dialog.remaining === 0}
                 onClick={confirm}
-                className="min-h-11 rounded-[10px] bg-block px-4 font-semibold text-white disabled:opacity-60"
+                className="min-h-11 md:min-h-9 rounded-ctl bg-block px-4 font-semibold text-white disabled:opacity-60"
               >
                 {t("canary.confirm")}
               </button>

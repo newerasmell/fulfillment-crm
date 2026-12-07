@@ -248,7 +248,7 @@ export default async function RoutingPage({ searchParams }: { searchParams: Prom
         </form>
         {tried && tried.length === 0 && <p className="text-muted">{t("tryNotFound")}</p>}
         {tried?.map((o) => (
-          <section key={o.id} className="mt-4 rounded-[10px] border border-line p-4" aria-label={o.number}>
+          <section key={o.id} className="mt-4 rounded-ctl border border-line p-4" aria-label={o.number}>
             <p className="m-0 font-mono text-sm text-muted">{o.number}</p>
             <p className="my-2 font-medium" data-testid="routing-explanation">
               {o.decision.explanation[lang]}

@@ -123,7 +123,7 @@ export function VoidButton({ id }: { id: string }) {
     return (
       <button
         type="button"
-        className="min-h-11 rounded-[10px] bg-block px-4 font-semibold text-white"
+        className="min-h-11 md:min-h-9 rounded-ctl bg-block px-4 font-semibold text-white"
         onClick={() => setAsking(true)}
       >
         {t("void")}
@@ -135,7 +135,7 @@ export function VoidButton({ id }: { id: string }) {
       <button
         type="button"
         disabled={pending}
-        className="min-h-11 rounded-[10px] bg-block px-4 font-semibold text-white"
+        className="min-h-11 md:min-h-9 rounded-ctl bg-block px-4 font-semibold text-white"
         onClick={() => run(() => voidLabelAction(id), t("voidQueued"))}
       >
         {t("voidConfirm")}

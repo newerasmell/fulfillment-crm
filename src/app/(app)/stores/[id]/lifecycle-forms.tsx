@@ -165,7 +165,7 @@ export function ArchiveStoreForm({ storeId, notSent }: { storeId: string; notSen
         <button
           type="submit"
           disabled={pending}
-          className="min-h-11 rounded-[10px] bg-block px-4 font-semibold text-white"
+          className="min-h-11 md:min-h-9 rounded-ctl bg-block px-4 font-semibold text-white"
         >
           {t("archiveConfirm")}
         </button>
@@ -232,7 +232,7 @@ export function DeleteStoreForm({
         <button
           type="submit"
           disabled={pending || typed.trim().toUpperCase() !== code}
-          className="min-h-11 rounded-[10px] bg-block px-4 font-semibold text-white disabled:opacity-50"
+          className="min-h-11 md:min-h-9 rounded-ctl bg-block px-4 font-semibold text-white disabled:opacity-50"
         >
           {t("delete")}
         </button>

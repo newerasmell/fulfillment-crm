@@ -184,7 +184,7 @@ export function CaseCard({ c, canAct }: { c: CaseData; canAct: boolean }) {
   const { pending, msg, go } = useAction();
   return (
     <section
-      className="flex flex-col gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-5"
+      className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
       data-testid="case-card"
       id={`case-${c.id}`}
     >

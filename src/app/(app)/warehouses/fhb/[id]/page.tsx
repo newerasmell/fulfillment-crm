@@ -155,7 +155,7 @@ export default async function FhbConnectionPage({
               <Link
                 href={hrefWith(base, { tab, q: q || undefined }, {})}
                 aria-current={!sp.status ? "true" : undefined}
-                className={`inline-flex min-h-10 items-center rounded-full border px-3 text-[13px] ${!sp.status ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
+                className={`inline-flex min-h-10 md:min-h-9 items-center rounded-full border px-3 text-[13px] ${!sp.status ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
               >
                 {t("orders.allStatuses")}
               </Link>
@@ -165,7 +165,7 @@ export default async function FhbConnectionPage({
                 <Link
                   href={hrefWith(base, { tab, q: q || undefined }, { status: s.raw ?? undefined })}
                   aria-current={sp.status === s.raw ? "true" : undefined}
-                  className={`inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-[13px] ${sp.status === s.raw ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
+                  className={`inline-flex min-h-10 md:min-h-9 items-center gap-1 rounded-full border px-3 text-[13px] ${sp.status === s.raw ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
                 >
                   <span className="font-mono">{s.raw ?? "—"}</span>
                   <span className="font-mono text-[12px] text-muted">{s.count}</span>
@@ -324,7 +324,7 @@ export default async function FhbConnectionPage({
           {["waiting", "received", "paid"].map((s) => {
             const row = totals.find((x) => x.status === s);
             return (
-              <li key={s} className="rounded-[10px] border border-line p-3">
+              <li key={s} className="rounded-ctl border border-line p-3">
                 <Link href={hrefWith(base, { tab }, { status: s })} className="flex flex-col gap-1">
                   <span className="text-sm font-semibold">{t(`cod.${s}`)}</span>
                   <span className="font-mono text-[11px] text-label">{s}</span>
@@ -534,7 +534,7 @@ export default async function FhbConnectionPage({
             <Link
               href={hrefWith(base, { tab }, {})}
               aria-current={!sp.status ? "true" : undefined}
-              className={`inline-flex min-h-10 items-center rounded-full border px-3 text-[13px] ${!sp.status ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
+              className={`inline-flex min-h-10 md:min-h-9 items-center rounded-full border px-3 text-[13px] ${!sp.status ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
             >
               {t("orders.allStatuses")}
             </Link>
@@ -544,7 +544,7 @@ export default async function FhbConnectionPage({
               <Link
                 href={hrefWith(base, { tab }, { status: s.status })}
                 aria-current={sp.status === s.status ? "true" : undefined}
-                className={`inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-[13px] ${sp.status === s.status ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
+                className={`inline-flex min-h-10 md:min-h-9 items-center gap-1 rounded-full border px-3 text-[13px] ${sp.status === s.status ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
               >
                 {t(`outbox.status.${s.status}`)}
                 <span className="font-mono text-[12px] text-muted">{s.count}</span>
@@ -557,7 +557,7 @@ export default async function FhbConnectionPage({
         ) : (
           <ul className="m-0 mt-3 flex list-none flex-col gap-3 p-0">
             {data.rows.map((r) => (
-              <li key={r.id} className="rounded-[10px] border border-line p-3">
+              <li key={r.id} className="rounded-ctl border border-line p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`${monoCls} font-semibold`}>{r.operation}</span>
                   {r.target && <span className={monoCls}>{r.target}</span>}

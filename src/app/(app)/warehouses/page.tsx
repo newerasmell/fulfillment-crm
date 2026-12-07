@@ -33,7 +33,10 @@ export default async function WarehousesPage() {
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {connections.map((c) => (
-              <li key={c.id} className="flex min-h-11 items-center gap-3 border-b border-line-soft">
+              <li
+                key={c.id}
+                className="flex min-h-11 md:min-h-9 items-center gap-3 border-b border-line-soft"
+              >
                 <span className="font-medium">{c.name}</span>
                 <span className="text-muted">{c.type}</span>
                 <span className="ml-auto font-semibold">{t(`mode.${c.liveMode}`)}</span>

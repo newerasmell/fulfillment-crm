@@ -72,3 +72,27 @@ test("header: warehouse scope, create menu, Ctrl K search, language switch", asy
   await page.getByRole("menuitemradio", { name: "Български" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Начало");
 });
+
+test("on a phone the menu is a drawer behind ☰", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/orders");
+  const nav = page.getByRole("navigation", { name: "Основна навигация" });
+  const menu = page.getByRole("button", { name: "Отвори менюто" });
+  await expect(nav).toBeHidden();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.click();
+  await expect(nav).toBeVisible();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "Затвори менюто" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(nav).toBeHidden();
+  await expect(menu).toBeFocused();
+  await menu.click();
+  await nav.getByRole("link", { name: "Начало", exact: true }).click();
+  await expect(page).toHaveURL("/");
+  await expect(nav).toBeHidden();
+  // The page starts right under the header and nothing scrolls sideways.
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(390);
+});

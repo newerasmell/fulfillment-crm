@@ -3,6 +3,8 @@
     "name": "Fulfillment CRM"
   },
   "nav": {
+    "openMenu": "Отвори менюто",
+    "closeMenu": "Затвори менюто",
     "label": "Основна навигация",
     "account": "Фирма",
     "home": "Начало",

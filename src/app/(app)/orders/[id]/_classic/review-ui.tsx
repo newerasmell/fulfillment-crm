@@ -418,7 +418,7 @@ export function DecisionBar({
   return (
     <section
       aria-label={t("decide.bar")}
-      className="sticky bottom-0 z-10 -mx-1 mt-2 rounded-[14px] bg-dark px-4 py-3 text-white shadow-lg"
+      className="sticky bottom-0 z-10 -mx-1 mt-2 rounded-card bg-dark px-4 py-3 text-white shadow-lg"
     >
       <div className="flex flex-wrap items-center gap-3">
         {allowed.length === 0 && !canRelease && !canRestart && (
@@ -436,7 +436,7 @@ export function DecisionBar({
               title={
                 k === "approve" && approveBlocked ? t("decide.hardBlocked", { n: hardCount }) : undefined
               }
-              className={`min-h-11 rounded-[10px] px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`min-h-11 md:min-h-9 rounded-ctl px-4 font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                 kind === k ? `${tone[k]} ring-2 ring-white` : `${tone[k]}`
               }`}
             >
@@ -449,7 +449,7 @@ export function DecisionBar({
               type="button"
               onClick={restart}
               disabled={pending}
-              className="min-h-11 rounded-[10px] bg-ok px-4 font-semibold text-white"
+              className="min-h-11 md:min-h-9 rounded-ctl bg-ok px-4 font-semibold text-white"
             >
               {t("decide.restart")}
             </button>
@@ -461,7 +461,7 @@ export function DecisionBar({
             type="button"
             onClick={release}
             disabled={pending}
-            className="min-h-11 rounded-[10px] border border-white/40 px-4"
+            className="min-h-11 md:min-h-9 rounded-ctl border border-white/40 px-4"
           >
             {t("decide.release")}
           </button>
@@ -486,7 +486,7 @@ export function DecisionBar({
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               required={kind !== "approve"}
-              className="min-h-11 rounded-[10px] border border-white/30 bg-[#26262B] px-3 text-white"
+              className="min-h-11 md:min-h-9 rounded-ctl border border-white/30 bg-[#26262B] px-3 text-white"
             >
               <option value="">
                 {kind === "approve" ? t("decide.reasonOptional") : t("decide.reasonPick")}
@@ -504,13 +504,13 @@ export function DecisionBar({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               maxLength={1000}
-              className="min-h-11 rounded-[10px] border border-white/30 bg-[#26262B] px-3 text-white"
+              className="min-h-11 md:min-h-9 rounded-ctl border border-white/30 bg-[#26262B] px-3 text-white"
             />
           </label>
           <button
             type="submit"
             disabled={pending}
-            className={`min-h-11 rounded-[10px] px-4 font-semibold ${tone[kind]}`}
+            className={`min-h-11 md:min-h-9 rounded-ctl px-4 font-semibold ${tone[kind]}`}
           >
             {t("decide.confirm", {
               decision: kind === "block" && afterWarehouse ? t("decide.cancelOrder") : t(`kind.${kind}`),
@@ -519,7 +519,7 @@ export function DecisionBar({
           <button
             type="button"
             onClick={() => setKind(null)}
-            className="min-h-11 rounded-[10px] border border-white/40 px-4"
+            className="min-h-11 md:min-h-9 rounded-ctl border border-white/40 px-4"
           >
             {t("decide.cancel")}
           </button>

@@ -51,7 +51,7 @@ export async function AiCard({ actor, orderId }: { actor: ScopedActor; orderId: 
       aria-label={t("card.title")}
       data-testid="ai-card"
       data-tone={tone}
-      className={`rounded-[var(--radius-card)] border p-5 ${TONE.card}`}
+      className={`rounded-card border p-4 ${TONE.card}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-base font-semibold">✦ {t("card.title")}</h2>
@@ -75,9 +75,7 @@ export async function AiCard({ actor, orderId }: { actor: ScopedActor; orderId: 
           <p className="m-0">{s.explanationBg}</p>
           {s.fixes.length > 0 && (
             <div>
-              <h3 className="m-0 text-xs font-semibold tracking-wide opacity-75 uppercase">
-                {t("card.fixes")}
-              </h3>
+              <h3 className="m-0 text-xs font-semibold opacity-75">{t("card.fixes")}</h3>
               <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0 text-sm">
                 {s.fixes.map((f) => (
                   <li key={f.field}>

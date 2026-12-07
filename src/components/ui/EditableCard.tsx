@@ -30,7 +30,7 @@ export function EditableCard({
   const [editing, setEditing] = useState(false);
   return (
     <section
-      className="flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-surface p-5"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface p-4"
       aria-label={title}
       data-testid={testId}
     >

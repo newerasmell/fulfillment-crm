@@ -57,7 +57,7 @@ export async function RangeBar({
               href={`${base}?preset=${p}`}
               data-testid={`preset-${p}`}
               aria-current={preset === p ? "page" : undefined}
-              className={`flex min-h-10 items-center rounded-full border px-3 text-sm no-underline ${
+              className={`flex min-h-10 md:min-h-9 items-center rounded-full border px-3 text-sm no-underline ${
                 preset === p
                   ? "border-accent bg-accent-soft text-accent-strong"
                   : "border-line bg-surface text-ink"
@@ -105,10 +105,7 @@ export function WarehouseChip({ name, type }: { name: string; type: string }) {
 
 export function Kpi({ label, value, testid }: { label: string; value: React.ReactNode; testid?: string }) {
   return (
-    <div
-      className="rounded-[var(--radius-card)] border border-line bg-surface px-4 py-3"
-      data-testid={testid}
-    >
+    <div className="rounded-card border border-line bg-surface px-4 py-3" data-testid={testid}>
       <div className="text-xs text-label">{label}</div>
       <div className="font-mono text-2xl font-semibold">{value}</div>
     </div>

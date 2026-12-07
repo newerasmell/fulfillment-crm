@@ -227,7 +227,7 @@ export function NewInboundForm({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="flex flex-col gap-2 rounded-[10px] border border-line p-3">
+        <section className="flex flex-col gap-2 rounded-ctl border border-line p-3">
           <h2 className="m-0 text-sm font-semibold">{t("pickerTitle")}</h2>
           <input
             value={query}
@@ -296,7 +296,7 @@ export function NewInboundForm({
             </div>
           )}
         </section>
-        <section className="flex flex-col gap-2 rounded-[10px] border border-line p-3">
+        <section className="flex flex-col gap-2 rounded-ctl border border-line p-3">
           <h2 className="m-0 text-sm font-semibold">{t("uploadTitle")}</h2>
           <p className="m-0 text-xs text-muted">{t("uploadHint")}</p>
           <div className="flex flex-wrap items-center gap-2">

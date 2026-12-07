@@ -65,7 +65,7 @@ export function WeightForm({
               setSource("manual");
             }}
             aria-label={t("grams")}
-            className={`${inputCls} min-h-10 w-32 font-mono`}
+            className={`${inputCls} w-32 font-mono`}
           />
         </label>
         <button type="submit" disabled={pending} className={compact ? ghostButtonCls : buttonCls}>

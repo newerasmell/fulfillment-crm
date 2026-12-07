@@ -25,7 +25,7 @@ export function ConfirmButton({
       <button
         type="button"
         onClick={() => setAsking(true)}
-        className={`min-h-11 rounded-[10px] px-4 font-semibold ${strong}`}
+        className={`min-h-11 md:min-h-9 rounded-ctl px-4 font-semibold ${strong}`}
       >
         {label}
       </button>
@@ -34,13 +34,13 @@ export function ConfirmButton({
   return (
     <form action={action} className="flex flex-wrap items-center gap-3" role="group" aria-label={prompt}>
       <span className="font-medium">{prompt}</span>
-      <button type="submit" className={`min-h-11 rounded-[10px] px-4 font-semibold ${strong}`}>
+      <button type="submit" className={`min-h-11 md:min-h-9 rounded-ctl px-4 font-semibold ${strong}`}>
         {confirmLabel}
       </button>
       <button
         type="button"
         onClick={() => setAsking(false)}
-        className="min-h-11 rounded-[10px] border border-line px-4"
+        className="min-h-11 md:min-h-9 rounded-ctl border border-line px-4"
       >
         {cancelLabel}
       </button>

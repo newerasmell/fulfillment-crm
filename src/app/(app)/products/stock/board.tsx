@@ -191,7 +191,7 @@ export async function StockBoard({
                     { filter: f === "all" ? undefined : f },
                   )}
                   aria-current={filter === f ? "true" : undefined}
-                  className={`inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-[13px] ${
+                  className={`inline-flex min-h-10 md:min-h-9 items-center gap-1 rounded-full border px-3 text-[13px] ${
                     filter === f
                       ? "border-accent bg-accent-soft font-semibold text-accent-strong"
                       : "border-line"

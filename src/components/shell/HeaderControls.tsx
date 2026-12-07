@@ -18,7 +18,11 @@ export function ScopeControl({ scope }: { scope: Scope }) {
   const [, start] = useTransition();
   const labels: Record<Scope, string> = { all: t("scopeAll"), fhb: "FHB", eu: "euShipments" };
   return (
-    <div role="group" aria-label={t("scope")} className="flex gap-0.5 rounded-[10px] bg-[#F1F1EC] p-[3px]">
+    <div
+      role="group"
+      aria-label={t("scope")}
+      className="flex gap-0.5 rounded-ctl border border-line bg-surface-2 p-0.5"
+    >
       {(Object.keys(labels) as Scope[]).map((s) => (
         <button
           key={s}
@@ -31,7 +35,7 @@ export function ScopeControl({ scope }: { scope: Scope }) {
               router.refresh();
             });
           }}
-          className={`flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-[13px] ${
+          className={`flex min-h-11 items-center gap-1.5 rounded-[4px] px-2.5 text-[13px] whitespace-nowrap md:min-h-[30px] ${
             current === s
               ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(23,23,26,.14)]"
               : "font-medium text-muted"
@@ -86,7 +90,7 @@ export function CreateMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-[42px] items-center gap-1.5 rounded-[10px] bg-accent px-3.5 font-semibold text-white hover:bg-accent-strong"
+        className="flex min-h-11 items-center gap-1.5 rounded-ctl bg-accent px-3 font-semibold md:min-h-9 text-white hover:bg-accent-strong"
       >
         <Icon name="plus" size={16} />
         {t("create")}
@@ -95,7 +99,7 @@ export function CreateMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-20 mt-1 w-60 rounded-xl border border-line bg-surface p-1 shadow-lg"
+          className="absolute right-0 z-20 mt-1 w-60 rounded-md border border-line bg-surface p-1 shadow-lg"
         >
           {items.map((i) =>
             i.href ? (
@@ -104,7 +108,7 @@ export function CreateMenu({
                 href={i.href}
                 role="menuitem"
                 onClick={() => setOpen(false)}
-                className="flex min-h-10 w-full items-center rounded-lg px-3 text-left hover:bg-hover"
+                className="flex min-h-10 md:min-h-9 w-full items-center rounded-lg px-3 text-left hover:bg-hover"
               >
                 {i.label}
               </Link>
@@ -114,7 +118,7 @@ export function CreateMenu({
                 type="button"
                 role="menuitem"
                 disabled
-                className="flex min-h-10 w-full items-center justify-between rounded-lg px-3 text-left text-muted"
+                className="flex min-h-10 md:min-h-9 w-full items-center justify-between rounded-lg px-3 text-left text-muted"
               >
                 {i.label}
                 <span className="text-[11px] uppercase">{t("comingSoon")}</span>
@@ -146,11 +150,13 @@ export function SearchBox() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex min-h-[42px] flex-[1_1_300px] items-center gap-2 rounded-[10px] border border-line bg-bg px-3 text-left text-muted"
+        className="flex min-h-11 min-w-0 flex-[1_1_220px] items-center gap-2 rounded-ctl border border-line bg-surface-2 px-3 text-left text-muted hover:border-line-strong md:min-h-9 md:max-w-[440px]"
       >
         <Icon name="search" size={16} />
         <span className="flex-1 truncate">{t("searchPlaceholder")}</span>
-        <span className="rounded-md border border-[#D6D6D0] px-1.5 font-mono text-xs">Ctrl K</span>
+        <span className="hidden rounded-[4px] border border-line px-1.5 font-mono text-[11px] whitespace-nowrap sm:inline">
+          Ctrl K
+        </span>
       </button>
       {open && (
         <div
@@ -159,13 +165,13 @@ export function SearchBox() {
           aria-label={ts("title")}
           className="fixed inset-0 z-30 flex items-start justify-center bg-black/30 p-4 pt-[12vh]"
         >
-          <div className="w-full max-w-xl rounded-2xl bg-surface p-4 shadow-xl">
+          <div className="w-full max-w-xl rounded-lg bg-surface p-4 shadow-xl">
             <GlobalSearchPanel onClose={() => setOpen(false)} />
             <div className="mt-3 flex justify-end">
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="min-h-10 rounded-lg border border-line px-3"
+                className="min-h-10 md:min-h-9 rounded-lg border border-line px-3"
               >
                 {ts("close")}
               </button>
@@ -197,9 +203,9 @@ export function ProfileMenu({ name, locale }: { name: string; locale: string }) 
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface py-0 pr-2.5 pl-1.5"
+        className="flex min-h-11 md:min-h-9 items-center gap-2 rounded-full border border-line bg-surface py-0 pr-2.5 pl-1.5"
       >
-        <span className="flex size-8 items-center justify-center rounded-full bg-accent-soft text-[13px] font-bold text-accent-strong">
+        <span className="flex size-8 items-center justify-center rounded-full bg-accent-soft md:size-7 text-[13px] font-bold text-accent-strong">
           {name.trim().charAt(0).toUpperCase()}
         </span>
         <span className="text-xs font-semibold text-muted">{locale === "bg" ? "БГ" : "EN"}</span>
@@ -207,12 +213,10 @@ export function ProfileMenu({ name, locale }: { name: string; locale: string }) 
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-line bg-surface p-1 shadow-lg"
+          className="absolute right-0 z-20 mt-1 w-56 rounded-md border border-line bg-surface p-1 shadow-lg"
         >
           <div className="px-3 py-2 text-xs text-muted">{name}</div>
-          <div className="px-3 pt-1 text-[11px] font-semibold tracking-wider text-label uppercase">
-            {t("language")}
-          </div>
+          <div className="px-3 pt-1 text-[12px] font-semibold text-label">{t("language")}</div>
           {[
             ["bg", "Български"],
             ["en", "English"],
@@ -223,7 +227,7 @@ export function ProfileMenu({ name, locale }: { name: string; locale: string }) 
               role="menuitemradio"
               aria-checked={locale === l}
               onClick={() => change(l!)}
-              className="flex min-h-10 w-full items-center rounded-lg px-3 text-left hover:bg-hover aria-checked:font-semibold"
+              className="flex min-h-10 md:min-h-9 w-full items-center rounded-lg px-3 text-left hover:bg-hover aria-checked:font-semibold"
             >
               {label}
             </button>
@@ -232,7 +236,7 @@ export function ProfileMenu({ name, locale }: { name: string; locale: string }) 
             <button
               type="submit"
               role="menuitem"
-              className="flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-left text-block hover:bg-block-bg"
+              className="flex min-h-10 md:min-h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-block hover:bg-block-bg"
             >
               <Icon name="logout" size={16} />
               {t("logout")}

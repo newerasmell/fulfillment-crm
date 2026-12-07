@@ -39,7 +39,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
       key={href}
       href={href}
       aria-current={active ? "page" : undefined}
-      className={`flex min-h-10 items-center gap-2 rounded-full border px-3 no-underline ${
+      className={`flex min-h-10 md:min-h-9 items-center gap-2 rounded-full border px-3 no-underline ${
         active ? "border-accent bg-accent-soft text-accent-strong" : "border-line bg-surface text-ink"
       }`}
     >

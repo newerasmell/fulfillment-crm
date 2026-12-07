@@ -28,7 +28,7 @@ export function CarrierPick({
     <div
       role="alert"
       data-testid="carrier-pick"
-      className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-warn bg-warn-bg px-4 py-3"
+      className="flex flex-col gap-2 rounded-card border border-warn bg-warn-bg px-4 py-3"
     >
       <strong className="text-sm text-warn">{t("title")}</strong>
       <p className="m-0 text-sm">{t("body")}</p>

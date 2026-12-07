@@ -44,7 +44,7 @@ export function KillSwitch({ on }: { on: boolean }) {
         <button
           type="button"
           onClick={() => setAsking(true)}
-          className={`min-h-11 rounded-[10px] px-4 font-semibold text-white ${on ? "bg-accent" : "bg-block"}`}
+          className={`min-h-11 md:min-h-9 rounded-ctl px-4 font-semibold text-white ${on ? "bg-accent" : "bg-block"}`}
         >
           {on ? t("kill.off") : t("kill.on")}
         </button>
@@ -77,7 +77,7 @@ export function KillSwitch({ on }: { on: boolean }) {
       <button
         type="submit"
         disabled={pending}
-        className={`min-h-11 rounded-[10px] px-4 font-semibold text-white ${on ? "bg-accent" : "bg-block"}`}
+        className={`min-h-11 md:min-h-9 rounded-ctl px-4 font-semibold text-white ${on ? "bg-accent" : "bg-block"}`}
       >
         {t("kill.confirm")}
       </button>
@@ -220,7 +220,7 @@ function VerdictActions({
           <button
             type="button"
             disabled={pending}
-            className="min-h-10 rounded-[10px] bg-ok px-3 font-semibold text-white disabled:opacity-60"
+            className="min-h-10 md:min-h-9 rounded-ctl bg-ok px-3 font-semibold text-white disabled:opacity-60"
             onClick={() => run(() => onDecide("yes", ""))}
           >
             {ok}
@@ -248,11 +248,15 @@ function VerdictActions({
           <button
             type="submit"
             disabled={pending}
-            className="min-h-10 rounded-[10px] bg-block px-3 font-semibold text-white disabled:opacity-60"
+            className="min-h-10 md:min-h-9 rounded-ctl bg-block px-3 font-semibold text-white disabled:opacity-60"
           >
             {no}
           </button>
-          <button type="button" className="min-h-10 px-2 text-muted" onClick={() => setRejecting(false)}>
+          <button
+            type="button"
+            className="min-h-10 md:min-h-9 px-2 text-muted"
+            onClick={() => setRejecting(false)}
+          >
             {t("audit.cancel")}
           </button>
         </form>
@@ -314,11 +318,11 @@ export function InteractionDetails({ id }: { id: string }) {
         </span>
       ) : (
         <>
-          <span className="text-xs font-semibold text-label uppercase">{t("log.request")}</span>
+          <span className="text-[12px] font-semibold text-label">{t("log.request")}</span>
           <pre className="max-h-80 overflow-auto rounded-lg bg-hover p-3 font-mono text-xs whitespace-pre-wrap">
             {JSON.stringify(data.request, null, 2)}
           </pre>
-          <span className="text-xs font-semibold text-label uppercase">{t("log.response")}</span>
+          <span className="text-[12px] font-semibold text-label">{t("log.response")}</span>
           <pre className="max-h-80 overflow-auto rounded-lg bg-hover p-3 font-mono text-xs whitespace-pre-wrap">
             {JSON.stringify(data.response, null, 2)}
           </pre>

@@ -81,7 +81,7 @@ export default async function ShipmentsPage({ searchParams }: { searchParams: Pr
       href={href({ tab: key === "all" ? undefined : key, page: undefined })}
       aria-current={view === key ? "page" : undefined}
       data-testid={`shipments-tab-${key}`}
-      className={`flex min-h-10 items-center gap-2 rounded-full border px-3 no-underline ${
+      className={`flex min-h-10 md:min-h-9 items-center gap-2 rounded-full border px-3 no-underline ${
         view === key
           ? "border-accent bg-accent-soft text-accent-strong"
           : key === "delayed" && n > 0
@@ -166,7 +166,7 @@ export default async function ShipmentsPage({ searchParams }: { searchParams: Pr
         <button type="submit" className={ghostButtonCls}>
           {t("filter.apply")}
         </button>
-        <Link href="/shipments" className="flex min-h-10 items-center px-2 text-muted">
+        <Link href="/shipments" className="flex min-h-10 md:min-h-9 items-center px-2 text-muted">
           {t("filter.clear")}
         </Link>
       </form>

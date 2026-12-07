@@ -67,7 +67,7 @@ export default async function HomePage() {
             <Link
               key={key}
               href={href}
-              className="flex min-h-24 flex-col justify-between rounded-[var(--radius-card)] border border-line bg-surface p-4 text-ink no-underline hover:border-[#C9CFEA]"
+              className="flex min-h-24 flex-col justify-between rounded-card border border-line bg-surface p-4 text-ink no-underline hover:border-[#C9CFEA]"
             >
               <span className="text-[13px] text-muted">{t(`attention.${key}`)}</span>
               <span className="font-mono text-3xl font-semibold">{value(key) ?? "—"}</span>
@@ -81,10 +81,7 @@ export default async function HomePage() {
         </h2>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
           {kpis.map((k) => (
-            <div
-              key={k.key}
-              className="flex flex-col gap-1 rounded-[var(--radius-card)] border border-line bg-surface p-4"
-            >
+            <div key={k.key} className="flex flex-col gap-1 rounded-card border border-line bg-surface p-4">
               <span className="text-[13px] text-muted">{t(`pages.home.kpi.${k.key}`)}</span>
               <span className="font-mono text-3xl font-semibold">{k.now}</span>
               <span className="text-xs text-muted">
@@ -92,7 +89,7 @@ export default async function HomePage() {
               </span>
             </div>
           ))}
-          <div className="flex flex-col gap-1 rounded-[var(--radius-card)] border border-line bg-surface p-4">
+          <div className="flex flex-col gap-1 rounded-card border border-line bg-surface p-4">
             <span className="text-[13px] text-muted">{t("pages.home.kpi.cod")}</span>
             {summary.today.cod.length === 0 ? (
               <span className="font-mono text-3xl font-semibold">0</span>
@@ -113,7 +110,10 @@ export default async function HomePage() {
         ) : (
           <ul className="m-0 flex list-none flex-col p-0">
             {summary.recent.map((o) => (
-              <li key={o.id} className="flex min-h-11 flex-wrap items-center gap-3 border-b border-line-soft">
+              <li
+                key={o.id}
+                className="flex min-h-11 md:min-h-9 flex-wrap items-center gap-3 border-b border-line-soft"
+              >
                 <Link href={`/orders/${o.id}`} className="font-mono font-medium text-accent hover:underline">
                   {o.number}
                 </Link>

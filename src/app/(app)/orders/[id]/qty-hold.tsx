@@ -34,7 +34,7 @@ export function QtyHoldBanner({
     <div
       role="alert"
       data-testid="qty-hold"
-      className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-block bg-block-bg px-4 py-3"
+      className="flex flex-col gap-2 rounded-card border border-block bg-block-bg px-4 py-3"
     >
       <strong className="text-sm text-block">{t("title")}</strong>
       <p className="m-0 text-sm">{t("body", { total: totalQty, max: maxProductQty })}</p>

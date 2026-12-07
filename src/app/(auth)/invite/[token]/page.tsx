@@ -46,7 +46,10 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
         <p className="m-0">{t("invite.existingIntro", { account: accountName, role })}</p>
         {isInvitee ? (
           <form action={acceptAction.bind(null, token)}>
-            <button type="submit" className="min-h-11 rounded-[10px] bg-accent px-4 font-semibold text-white">
+            <button
+              type="submit"
+              className="min-h-11 md:min-h-9 rounded-ctl bg-accent px-4 font-semibold text-white"
+            >
               {t("invite.accept")}
             </button>
           </form>
@@ -54,7 +57,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
           <>
             <p className="m-0 text-block">{t("invite.wrongUser", { email: invitation.email })}</p>
             <form action={logoutAction}>
-              <button type="submit" className="min-h-11 rounded-[10px] border border-line px-4">
+              <button type="submit" className="min-h-11 md:min-h-9 rounded-ctl border border-line px-4">
                 {t("header.logout")}
               </button>
             </form>
@@ -73,7 +76,7 @@ export default async function InvitePage({ params }: { params: Promise<{ token: 
         <p className="mt-0">{t("invite.loginFirst", { email: invitation.email })}</p>
         <Link
           href={`/login?next=${encodeURIComponent(`/invite/${token}`)}`}
-          className="inline-flex min-h-11 items-center rounded-[10px] border border-line px-4 font-semibold no-underline"
+          className="inline-flex min-h-11 md:min-h-9 items-center rounded-ctl border border-line px-4 font-semibold no-underline"
         >
           {t("invite.login")}
         </Link>

@@ -3,6 +3,8 @@
     "name": "Fulfillment CRM"
   },
   "nav": {
+    "openMenu": "Open menu",
+    "closeMenu": "Close menu",
     "label": "Main navigation",
     "account": "Company",
     "home": "Home",

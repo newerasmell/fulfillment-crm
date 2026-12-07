@@ -65,14 +65,14 @@ export default async function ProductsPage() {
             {ctx.lines.length > 0 && (
               <Link
                 href="/products/lines"
-                className="inline-flex min-h-10 items-center rounded-[10px] border border-line bg-surface px-3 hover:bg-hover"
+                className="inline-flex min-h-10 md:min-h-9 items-center rounded-ctl border border-line bg-surface px-3 hover:bg-hover"
               >
                 {tl("toolLink")}
               </Link>
             )}
             <Link
               href="/products/stock"
-              className="inline-flex min-h-10 items-center rounded-[10px] border border-line bg-surface px-3 hover:bg-hover"
+              className="inline-flex min-h-10 md:min-h-9 items-center rounded-ctl border border-line bg-surface px-3 hover:bg-hover"
             >
               {(await getTranslations("fhb"))("stock.title")}
             </Link>

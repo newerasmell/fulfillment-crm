@@ -30,7 +30,7 @@ export function CloseTasks({
   const [msg, setMsg] = useState<string | null>(null);
   const dark = variant === "bar";
   const btn = dark
-    ? "min-h-11 rounded-[10px] border border-white/30 px-4 hover:bg-white/10"
+    ? "min-h-11 md:min-h-9 rounded-ctl border border-white/30 px-4 hover:bg-white/10"
     : "text-xs text-accent-strong underline";
 
   if (!open)
@@ -73,7 +73,7 @@ export function CloseTasks({
         type="button"
         disabled={pending || note.length < 2}
         className={
-          dark ? btn : "rounded-[8px] bg-accent px-2 py-1 font-semibold text-white disabled:opacity-60"
+          dark ? btn : "rounded-ctl bg-accent px-2 py-1 font-semibold text-white disabled:opacity-60"
         }
         onClick={() =>
           start(async () => {

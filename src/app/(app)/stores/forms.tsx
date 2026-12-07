@@ -230,7 +230,7 @@ export function StoreSettingsForm({
           className={inputCls}
         />
       </label>
-      <label className="flex min-h-11 items-center gap-2 self-end text-[13px] font-medium">
+      <label className="flex min-h-11 md:min-h-9 items-center gap-2 self-end text-[13px] font-medium">
         <input name="notifyCustomer" type="checkbox" defaultChecked={s.notifyCustomer} className="size-4" />
         {t("notifyCustomer")}
       </label>

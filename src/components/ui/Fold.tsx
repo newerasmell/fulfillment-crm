@@ -15,11 +15,7 @@ export function Fold({
   testId?: string;
 }) {
   return (
-    <details
-      className="group rounded-[var(--radius-card)] border border-line bg-surface"
-      open={open}
-      data-testid={testId}
-    >
+    <details className="group rounded-card border border-line bg-surface" open={open} data-testid={testId}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 flex-wrap items-baseline gap-2">
           <span className="text-base font-semibold">{title}</span>

@@ -83,7 +83,7 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
             href={`/directory?tab=${k}`}
             data-testid={`directory-tab-${k}`}
             aria-current={tab === k ? "page" : undefined}
-            className={`flex min-h-11 flex-col justify-center rounded-[12px] border px-3 py-1 leading-tight no-underline ${
+            className={`flex min-h-11 md:min-h-9 flex-col justify-center rounded-[12px] border px-3 py-1 leading-tight no-underline ${
               tab === k
                 ? "border-accent bg-accent-soft text-accent-strong"
                 : "border-line bg-surface text-ink"
@@ -246,7 +246,7 @@ async function OfficesTab({ ctx, sp, types }: TabProps & { sp: Search }) {
         </button>
         <Link
           href="/directory?tab=offices"
-          className="min-h-10 self-end px-2 py-2 text-sm text-accent hover:underline"
+          className="min-h-10 md:min-h-9 self-end px-2 py-2 text-sm text-accent hover:underline"
         >
           {t("reset")}
         </Link>
@@ -404,7 +404,7 @@ async function OfficeDetail({ d, closeHref }: { d: Detail; closeHref: string }) 
           </Link>
         </div>
         {d.vendor === "eu" ? (
-          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-[10px] bg-accent-soft p-3">
+          <div className="mb-3 flex flex-wrap items-center gap-3 rounded-ctl bg-accent-soft p-3">
             <span className="text-sm">{t("d.pasteEu")}</span>
             <span className="font-mono text-lg font-semibold" data-testid="office-detail-code">
               {d.code}
@@ -412,7 +412,7 @@ async function OfficeDetail({ d, closeHref }: { d: Detail; closeHref: string }) 
             <CopyButton value={d.code} label={t("copyCode")} />
           </div>
         ) : (
-          <div className="mb-3 rounded-[10px] bg-accent-soft p-3" data-testid="office-detail-fhb-codes">
+          <div className="mb-3 rounded-ctl bg-accent-soft p-3" data-testid="office-detail-fhb-codes">
             <p className="m-0 mb-2 text-sm">{t("d.fhbCodesOpen")}</p>
             <div className="flex flex-wrap items-center gap-6">
               {(

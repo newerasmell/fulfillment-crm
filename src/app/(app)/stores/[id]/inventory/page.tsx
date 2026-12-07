@@ -252,7 +252,7 @@ export default async function StoreInventoryPage({ params }: { params: Promise<{
               return (
                 <li
                   key={a.id}
-                  className="rounded-[10px] border border-line p-3 text-sm"
+                  className="rounded-ctl border border-line p-3 text-sm"
                   data-testid="activation-item"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -318,7 +318,7 @@ export default async function StoreInventoryPage({ params }: { params: Promise<{
               return (
                 <li
                   key={p.id}
-                  className="rounded-[10px] border border-line p-3 text-sm"
+                  className="rounded-ctl border border-line p-3 text-sm"
                   data-testid="push-history-item"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">

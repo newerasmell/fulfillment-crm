@@ -101,7 +101,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               key={k}
               href={href({ tab: k })}
               aria-current={k === tab ? "page" : undefined}
-              className={`-mb-px flex min-h-11 items-center gap-2 border-b-2 px-3 no-underline ${
+              className={`-mb-px flex min-h-11 md:min-h-9 items-center gap-2 border-b-2 px-3 no-underline ${
                 k === tab
                   ? "border-accent font-semibold text-ink"
                   : "border-transparent text-muted hover:text-ink"

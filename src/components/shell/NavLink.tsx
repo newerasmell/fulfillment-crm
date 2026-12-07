@@ -10,13 +10,16 @@ export function NavLink({ href, icon, label }: { href: string; icon: IconName; l
   return (
     <Link
       href={href}
+      title={label}
       aria-current={active ? "page" : undefined}
-      className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 no-underline ${
-        active ? "bg-accent-soft font-semibold text-accent-strong" : "text-ink-2 hover:bg-hover"
+      className={`flex min-h-11 items-center gap-2.5 rounded-ctl px-2.5 no-underline md:min-h-8 ${
+        active
+          ? "bg-accent-soft font-semibold text-accent-strong"
+          : "text-ink-2 hover:bg-hover hover:text-ink"
       }`}
     >
-      <Icon name={icon} />
-      {label}
+      <Icon name={icon} className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
     </Link>
   );
 }

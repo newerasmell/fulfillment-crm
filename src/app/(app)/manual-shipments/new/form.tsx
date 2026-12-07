@@ -352,7 +352,7 @@ export function ManualForm(props: {
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
       <form
-        className="flex flex-col gap-4 rounded-[var(--radius-card)] border border-line bg-surface p-5"
+        className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
         aria-label={t("form.title")}
         // Our own check marks the missing fields in red (the browser's would stop at the first one silently).
         noValidate
@@ -366,7 +366,7 @@ export function ManualForm(props: {
         {!draft && pickedNotes && (
           <div className="flex flex-col gap-1 text-sm" data-testid="manual-pick-notes">
             {pickedNotes.live && (
-              <p className="m-0 rounded-[10px] bg-warn-bg p-2 text-warn" role="alert">
+              <p className="m-0 rounded-ctl bg-warn-bg p-2 text-warn" role="alert">
                 {t("pickOrder.live", {
                   warehouse: pickedNotes.live.warehouse ?? "—",
                   ref: pickedNotes.live.externalId ?? "—",
@@ -398,7 +398,7 @@ export function ManualForm(props: {
         )}
         {draft && (
           <div
-            className="flex flex-col gap-2 rounded-[10px] border border-accent bg-accent-soft p-3 text-sm"
+            className="flex flex-col gap-2 rounded-ctl border border-accent bg-accent-soft p-3 text-sm"
             data-testid="replacement-banner"
           >
             <strong>{t("replacement.title", { number: draft.sourceNumber })}</strong>
@@ -444,7 +444,7 @@ export function ManualForm(props: {
           {KINDS.map((k) => (
             <label
               key={k}
-              className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3 ${k === kind ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
+              className={`flex min-h-11 md:min-h-9 cursor-pointer items-center gap-2 rounded-ctl border px-3 ${k === kind ? "border-accent bg-accent-soft font-semibold" : "border-line"}`}
             >
               <input
                 type="radio"
@@ -640,7 +640,7 @@ export function ManualForm(props: {
             />
           </label>
           <label
-            className={`${labelCls} rounded-[10px] border-2 p-2 ${codZero ? "border-block bg-block-bg" : "border-ok bg-ok-bg"}`}
+            className={`${labelCls} rounded-ctl border-2 p-2 ${codZero ? "border-block bg-block-bg" : "border-ok bg-ok-bg"}`}
             data-testid="manual-cod"
           >
             <span className="font-semibold">{t("form.cod")}</span>
@@ -791,7 +791,7 @@ export function ManualForm(props: {
                     <li key={o.officeId}>
                       <button
                         type="button"
-                        className="min-h-10 w-full rounded px-2 text-left hover:bg-hover"
+                        className="min-h-10 md:min-h-9 w-full rounded px-2 text-left hover:bg-hover"
                         onClick={() => (setOffice(o), invalidate())}
                       >
                         {o.name} · {o.cityName} {o.address}{" "}
@@ -933,7 +933,7 @@ export function ManualForm(props: {
       </form>
 
       <aside className="flex flex-col gap-4" aria-label={t("form.checksTitle")}>
-        <section className="rounded-[var(--radius-card)] border border-line bg-surface p-5">
+        <section className="rounded-card border border-line bg-surface p-4">
           <h2 className="mt-0 text-base font-semibold">{t("form.checksTitle")}</h2>
           {!preview && findings.length === 0 ? (
             <p className="m-0 text-sm text-muted">{t("form.checksEmpty")}</p>
@@ -957,7 +957,7 @@ export function ManualForm(props: {
           )}
         </section>
         {preview && (
-          <section className="rounded-[var(--radius-card)] border border-line bg-surface p-5">
+          <section className="rounded-card border border-line bg-surface p-4">
             <h2 className="mt-0 text-base font-semibold">{t("form.routingTitle")}</h2>
             <p className="m-0 text-sm">{locale === "en" ? preview.explanation.en : preview.explanation.bg}</p>
             {preview.stock && (
@@ -1109,7 +1109,7 @@ function ProductPicker({
         role="listbox"
         aria-label={label}
         hidden={!searching}
-        className="absolute top-full z-20 mt-1 max-h-72 w-full overflow-auto rounded-[10px] border border-line bg-surface p-1 shadow-lg"
+        className="absolute top-full z-20 mt-1 max-h-72 w-full overflow-auto rounded-ctl border border-line bg-surface p-1 shadow-lg"
       >
         {hits.map((p, idx) => (
           <li
@@ -1185,7 +1185,7 @@ function ShopifyOrderPicker({
   }, [q]);
   return (
     <section
-      className="flex flex-col gap-2 rounded-[10px] border border-line p-3 text-sm"
+      className="flex flex-col gap-2 rounded-ctl border border-line p-3 text-sm"
       aria-label={t("title")}
       data-testid="manual-pick-order"
     >

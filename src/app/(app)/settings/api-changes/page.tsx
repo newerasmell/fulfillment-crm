@@ -35,7 +35,7 @@ export default async function ApiChangesPage() {
         ) : (
           <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label={t("alerts")}>
             {alerts.map((a) => (
-              <li key={a.id} className="rounded-[10px] border border-line-soft p-3">
+              <li key={a.id} className="rounded-ctl border border-line-soft p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className={`rounded-full px-2 py-0.5 text-xs ${SEVERITY_CLS[a.severity] ?? ""}`}>
                     {t.has(`severities.${a.severity}`) ? t(`severities.${a.severity}`) : a.severity}
@@ -55,7 +55,7 @@ export default async function ApiChangesPage() {
                 {a.body && (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-sm text-muted">{t("brief")}</summary>
-                    <pre className="mt-2 max-h-96 overflow-auto rounded-[8px] bg-hover p-3 text-[12px] whitespace-pre-wrap">
+                    <pre className="mt-2 max-h-96 overflow-auto rounded-ctl bg-hover p-3 text-[12px] whitespace-pre-wrap">
                       {a.body}
                     </pre>
                   </details>
@@ -150,7 +150,7 @@ export default async function ApiChangesPage() {
                           {v.brief && (
                             <details className="mt-1">
                               <summary className="cursor-pointer text-sm text-muted">{t("brief")}</summary>
-                              <pre className="mt-2 max-h-96 overflow-auto rounded-[8px] bg-hover p-3 text-[12px] whitespace-pre-wrap">
+                              <pre className="mt-2 max-h-96 overflow-auto rounded-ctl bg-hover p-3 text-[12px] whitespace-pre-wrap">
                                 {v.brief}
                               </pre>
                             </details>

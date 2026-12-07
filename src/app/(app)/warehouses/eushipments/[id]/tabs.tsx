@@ -115,7 +115,7 @@ async function ProductsTab({ accountId, connectionId, prefix, canLink, search }:
             key={f}
             href={`${base}&filter=${f}`}
             aria-current={f === filter ? "true" : undefined}
-            className={`inline-flex min-h-10 items-center rounded-full border px-3 text-sm ${
+            className={`inline-flex min-h-10 md:min-h-9 items-center rounded-full border px-3 text-sm ${
               f === filter ? "border-accent bg-accent-soft text-accent-strong" : "border-line"
             }`}
           >
@@ -306,7 +306,7 @@ async function InboundTab({ accountId, connectionId, search }: Props) {
       ) : (
         <div className="flex flex-col gap-4">
           {r.rows.map((b) => (
-            <article key={b.id} className="rounded-[10px] border border-line p-3">
+            <article key={b.id} className="rounded-ctl border border-line p-3">
               <header className="mb-2 flex flex-wrap items-center gap-3">
                 <span className="font-mono font-semibold">{b.externalRef}</span>
                 <span className="text-sm text-muted">
@@ -628,7 +628,7 @@ async function DryRunTab({ accountId, connectionId, role, search }: Props) {
       ) : (
         <div className="flex flex-col gap-3">
           {r.rows.map((x) => (
-            <article key={x.id} className="rounded-[10px] border border-line p-3">
+            <article key={x.id} className="rounded-ctl border border-line p-3">
               <header className="mb-2 flex flex-wrap items-center gap-3">
                 <span className="font-mono text-[13px] font-semibold">{x.idempotencyKey}</span>
                 <span className="text-sm">

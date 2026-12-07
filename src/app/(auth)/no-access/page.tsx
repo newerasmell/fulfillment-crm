@@ -13,7 +13,7 @@ export default async function NoAccessPage() {
         <h1 className="mt-0 text-xl font-bold">{t("noAccess.title")}</h1>
         <p className="text-muted">{t("noAccess.body")}</p>
         <form action={logoutAction}>
-          <button type="submit" className="min-h-11 rounded-[10px] border border-line px-4">
+          <button type="submit" className="min-h-11 md:min-h-9 rounded-ctl border border-line px-4">
             {t("header.logout")}
           </button>
         </form>

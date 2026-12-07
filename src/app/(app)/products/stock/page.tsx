@@ -306,7 +306,7 @@ async function Board({
                   <Link
                     href={hrefWith(BASE, { q: q || undefined }, { filter: f === "all" ? undefined : f })}
                     aria-current={filter === f ? "true" : undefined}
-                    className={`inline-flex min-h-10 items-center gap-1 rounded-full border px-3 text-[13px] ${
+                    className={`inline-flex min-h-10 md:min-h-9 items-center gap-1 rounded-full border px-3 text-[13px] ${
                       filter === f
                         ? "border-accent bg-accent-soft font-semibold text-accent-strong"
                         : "border-line"
@@ -840,7 +840,7 @@ async function Notices({ ctx, tabs }: { ctx: Ctx; tabs: React.ReactNode }) {
         ) : (
           <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0" aria-label={t("notices.label")}>
             {notices.map((a) => (
-              <li key={a.id} className="rounded-[10px] border border-line p-3">
+              <li key={a.id} className="rounded-ctl border border-line p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold">{t(`notices.kind.${a.kind}`)}</span>
                   <span className="text-xs text-muted">{format.relativeTime(a.createdAt, new Date())}</span>

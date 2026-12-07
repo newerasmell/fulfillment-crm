@@ -1,6 +1,7 @@
 // Stroke icons (24×24) matching the design concept. Decorative unless a label is given.
 const PATHS = {
   home: ["M3 11l9-7 9 7", "M5 10v10h14V10"],
+  menu: ["M4 7h16M4 12h16M4 17h16"],
   orders: ["M4 4h16v16H4z", "M4 13h4l2 3h4l2-3h4"],
   truck: [
     "M3 6h11v10H3z",

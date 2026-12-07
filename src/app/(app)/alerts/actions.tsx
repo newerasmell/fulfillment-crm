@@ -25,7 +25,7 @@ export function AlertActions({ alertId, title, mine }: { alertId: string; title:
           type="button"
           disabled={pending}
           onClick={() => run(() => assignAlertAction(alertId, !mine))}
-          className="min-h-10 rounded-[10px] border border-line bg-surface px-3 hover:bg-hover disabled:opacity-60"
+          className="min-h-10 md:min-h-9 rounded-ctl border border-line bg-surface px-3 hover:bg-hover disabled:opacity-60"
         >
           {mine ? t("unassign") : t("assignToMe")}
         </button>
@@ -33,7 +33,7 @@ export function AlertActions({ alertId, title, mine }: { alertId: string; title:
           <button
             type="button"
             onClick={() => setResolving(true)}
-            className="min-h-10 rounded-[10px] bg-accent px-3 font-semibold text-white hover:bg-accent-strong"
+            className="min-h-10 md:min-h-9 rounded-ctl bg-accent px-3 font-semibold text-white hover:bg-accent-strong"
           >
             {t("resolve")}
           </button>
@@ -53,16 +53,20 @@ export function AlertActions({ alertId, title, mine }: { alertId: string; title:
             onChange={(e) => setNote(e.target.value)}
             aria-label={t("note")}
             placeholder={t("notePlaceholder")}
-            className="min-h-10 min-w-56 flex-1 rounded-[10px] border border-line bg-surface px-3 outline-none focus:border-accent"
+            className="min-h-10 md:min-h-9 min-w-56 flex-1 rounded-ctl border border-line bg-surface px-3 outline-none focus:border-accent"
           />
           <button
             type="submit"
             disabled={pending}
-            className="min-h-10 rounded-[10px] bg-ok px-3 font-semibold text-white disabled:opacity-60"
+            className="min-h-10 md:min-h-9 rounded-ctl bg-ok px-3 font-semibold text-white disabled:opacity-60"
           >
             {t("confirmResolve")}
           </button>
-          <button type="button" onClick={() => setResolving(false)} className="min-h-10 px-2 text-muted">
+          <button
+            type="button"
+            onClick={() => setResolving(false)}
+            className="min-h-10 md:min-h-9 px-2 text-muted"
+          >
             {t("cancel")}
           </button>
         </form>

@@ -69,11 +69,7 @@ export default async function AiPage({ searchParams }: { searchParams: Promise<S
   return (
     <>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
-      <div
-        role="status"
-        data-testid="ai-status"
-        className={`rounded-[var(--radius-card)] px-4 py-3 ${banner.tone}`}
-      >
+      <div role="status" data-testid="ai-status" className={`rounded-card px-4 py-3 ${banner.tone}`}>
         <p className="m-0 font-semibold">{banner.text}</p>
         <p className="m-0 mt-1 text-sm">{t("status.neverSends")}</p>
       </div>
@@ -83,7 +79,7 @@ export default async function AiPage({ searchParams }: { searchParams: Promise<S
             key={k}
             href={`/ai?tab=${k}`}
             aria-current={tab === k ? "page" : undefined}
-            className={`flex min-h-10 items-center gap-2 rounded-full border px-3 no-underline ${
+            className={`flex min-h-10 md:min-h-9 items-center gap-2 rounded-full border px-3 no-underline ${
               tab === k
                 ? "border-accent bg-accent-soft text-accent-strong"
                 : "border-line bg-surface text-ink"

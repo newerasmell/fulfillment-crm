@@ -83,7 +83,7 @@ export default async function TicketsPage({ searchParams }: { searchParams: Prom
             href={href({ tab: k })}
             aria-current={tab === k ? "page" : undefined}
             data-testid={`tickets-tab-${k}`}
-            className={`flex min-h-10 items-center gap-2 rounded-full border px-3 no-underline ${
+            className={`flex min-h-10 md:min-h-9 items-center gap-2 rounded-full border px-3 no-underline ${
               tab === k
                 ? "border-accent bg-accent-soft text-accent-strong"
                 : "border-line bg-surface text-ink"

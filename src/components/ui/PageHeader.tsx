@@ -9,8 +9,8 @@ export function PageHeader({
 }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="flex flex-col gap-1">
-        <h1 className="m-0 text-2xl font-bold tracking-tight">{title}</h1>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h1 className="m-0 text-[22px] leading-tight font-semibold tracking-tight">{title}</h1>
         {subtitle && <p className="m-0 text-muted">{subtitle}</p>}
       </div>
       {actions}
@@ -20,8 +20,6 @@ export function PageHeader({
 
 export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <section className={`rounded-[var(--radius-card)] border border-line bg-surface p-5 ${className}`}>
-      {children}
-    </section>
+    <section className={`rounded-card border border-line bg-surface p-4 ${className}`}>{children}</section>
   );
 }

@@ -1,0 +1,110 @@
+"use client";
+
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { Icon } from "@/components/icons";
+
+type Ctx = { open: boolean; toggle: () => void; menuBtn: React.RefObject<HTMLButtonElement | null> };
+const DrawerCtx = createContext<Ctx>({ open: false, toggle: () => {}, menuBtn: { current: null } });
+
+/**
+ * Sidebar + work area. From md up the sidebar is a fixed column with its own scroll; on phones it is a
+ * drawer behind the ☰ button in the header, so a page starts at the top of the screen.
+ */
+export function NavDrawer({
+  label,
+  closeLabel,
+  nav,
+  footer,
+  children,
+}: {
+  label: string;
+  closeLabel: string;
+  nav: React.ReactNode;
+  footer: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const path = usePathname();
+  const [lastPath, setLastPath] = useState(path);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const menuBtn = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  if (path !== lastPath) {
+    setLastPath(path);
+    setOpen(false);
+  }
+  useEffect(() => {
+    if (!open) {
+      // Focus goes back to ☰ after the drawer closes (Escape, backdrop or ✕).
+      if (wasOpen.current) menuBtn.current?.focus();
+      wasOpen.current = false;
+      return;
+    }
+    wasOpen.current = true;
+    closeBtn.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [open]);
+  return (
+    <DrawerCtx.Provider value={{ open, toggle: () => setOpen((o) => !o), menuBtn }}>
+      <div className="min-h-screen md:flex">
+        {open && (
+          <div
+            aria-hidden
+            className="fixed inset-0 z-40 bg-black/40 md:hidden"
+            onClick={() => setOpen(false)}
+          />
+        )}
+        <nav
+          id="side-nav"
+          aria-label={label}
+          className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[85vw] flex-col border-r border-line bg-surface md:sticky md:top-0 md:z-auto md:h-screen md:w-[248px] md:max-w-none md:shrink-0 md:translate-x-0 ${
+            open ? "translate-x-0 shadow-xl" : "-translate-x-full max-md:invisible"
+          }`}
+        >
+          <button
+            ref={closeBtn}
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label={closeLabel}
+            className="absolute top-2.5 right-2.5 flex size-11 items-center justify-center rounded-ctl text-muted hover:bg-hover md:hidden"
+          >
+            <Icon name="x" />
+          </button>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-3 [scrollbar-width:thin]">
+            {nav}
+          </div>
+          <div className="border-t border-line p-2.5">{footer}</div>
+        </nav>
+        {/* While the drawer is open (phones only) the page behind it is inert: Tab stays in the menu. */}
+        <div className="flex min-w-0 flex-1 flex-col" inert={open || undefined}>
+          {children}
+        </div>
+      </div>
+    </DrawerCtx.Provider>
+  );
+}
+
+export function MenuButton({ label }: { label: string }) {
+  const { open, toggle, menuBtn } = useContext(DrawerCtx);
+  return (
+    <button
+      ref={menuBtn}
+      type="button"
+      onClick={toggle}
+      aria-label={label}
+      aria-expanded={open}
+      aria-controls="side-nav"
+      className="flex size-11 shrink-0 items-center justify-center rounded-ctl border border-line bg-surface text-ink md:hidden"
+    >
+      <Icon name="menu" />
+    </button>
+  );
+}
