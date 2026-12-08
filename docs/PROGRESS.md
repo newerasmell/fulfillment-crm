@@ -748,6 +748,9 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   team can compare with the previous look while testing (remove it once settled); Next.js 16.4.3 → 16.4.6
   (security advisories for <=16.4.4; eslint-config-next to match). `pnpm audit --prod` still lists cross-spawn
   and effect (transitive, not used by our code) — left for a separate dependency update.
+- 2026-12-08 After going live (owner feedback): theme and Нов / Стар switches visible in the header, header
+  controls aligned right, slim menu scrollbar; orders list compact (6 columns, every column but „Статус“ as wide as
+  its content, open issues and the last comment under the status chip) so „С грешки“ no longer scrolls sideways.
 
 ## Open questions
 See SPEC.md §11.
