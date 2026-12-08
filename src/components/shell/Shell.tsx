@@ -34,21 +34,42 @@ async function ModeCard({ ctx }: { ctx: AccountContext }) {
     select: { id: true, name: true, type: true, liveMode: true },
     orderBy: { name: "asc" },
   });
+  const summary = [
+    t("nav.modeCard"),
+    ...connections.map((c) => `${c.name} · ${t(`mode.${c.liveMode}`)}`),
+  ].join(", ");
   return (
-    <Link href="/warehouses" className="block rounded-ctl px-2 py-1.5 text-ink no-underline hover:bg-hover">
-      <span className="mb-1 block text-[12px] font-semibold text-label">{t("nav.modeCard")}</span>
+    <Link
+      href="/warehouses"
+      aria-label={summary}
+      className="block rounded-ctl px-2 py-1.5 text-ink no-underline hover:bg-hover"
+    >
+      <span className="nav-label mb-1 block text-[12px] font-semibold text-label">{t("nav.modeCard")}</span>
       {connections.length === 0 && (
-        <span className="block text-[13px] text-muted">{t("nav.noConnections")}</span>
+        <>
+          <span className="nav-label block text-[13px] text-muted">{t("nav.noConnections")}</span>
+          <span className="nav-rail-only justify-center text-muted" aria-hidden>
+            <Icon name="warehouse" />
+          </span>
+        </>
       )}
       {connections.map((c) => (
-        <span key={c.id} className="flex min-h-[22px] items-center gap-2 text-[12.5px]" title={c.name}>
+        <span
+          key={c.id}
+          className="nav-item flex min-h-[22px] items-center gap-2 text-[12.5px]"
+          title={`${c.name} · ${t(`mode.${c.liveMode}`)}`}
+        >
           <span
             aria-hidden
             className={`size-2 shrink-0 rounded-full ${isFhb(c.type) ? "bg-fhb" : "bg-eu"}`}
           />
-          <span className="min-w-0 flex-1 truncate">{c.name}</span>
-          <span className={`shrink-0 font-semibold whitespace-nowrap ${MODE_COLOR[c.liveMode]}`}>
+          <span className="nav-label min-w-0 flex-1 truncate">{c.name}</span>
+          <span className={`nav-label shrink-0 font-semibold whitespace-nowrap ${MODE_COLOR[c.liveMode]}`}>
             {t(`mode.${c.liveMode}`)}
+          </span>
+          {/* Collapsed rail: the mode stays visible as its first letter in the mode colour (safety signal). */}
+          <span aria-hidden className={`nav-rail-only text-[11px] font-bold ${MODE_COLOR[c.liveMode]}`}>
+            {t(`mode.${c.liveMode}`).charAt(0)}
           </span>
         </span>
       ))}
@@ -83,16 +104,16 @@ export async function Shell({ ctx, children }: { ctx: AccountContext; children: 
   const scope = isScope(rawScope) ? rawScope : "all";
   const nav = (
     <>
-      <div className="flex items-center gap-2.5 px-1.5 pt-3.5 pb-3">
+      <div className="nav-item flex items-center gap-2.5 px-1.5 pt-3.5 pb-3">
         <span
           aria-hidden
           className="flex size-7 items-center justify-center rounded-md bg-dark text-[13px] font-bold text-white"
         >
           F
         </span>
-        <span className="font-bold tracking-tight">Fulfillment CRM</span>
+        <span className="nav-label font-bold tracking-tight">Fulfillment CRM</span>
       </div>
-      <div className="mb-2 flex flex-col gap-1.5">
+      <div className="nav-label mb-2 flex flex-col gap-1.5">
         {ctx.memberships.length > 1 && (
           <AccountSwitcher label={t("group")} current={ctx.accountId} accounts={ctx.memberships} />
         )}
@@ -114,8 +135,10 @@ export async function Shell({ ctx, children }: { ctx: AccountContext; children: 
       </div>
       <NavLink href={NAV_HOME.href} icon={NAV_HOME.icon} label={t(NAV_HOME.key)} />
       {NAV_GROUPS.map((g) => (
-        <div key={g.key} className="flex flex-col gap-px">
-          <div className="px-2.5 pt-3 pb-1 text-[12px] font-semibold text-label">{t(`groups.${g.key}`)}</div>
+        <div key={g.key} className="nav-group flex flex-col gap-px">
+          <div className="nav-label px-2.5 pt-3 pb-1 text-[12px] font-semibold text-label">
+            {t(`groups.${g.key}`)}
+          </div>
           {g.items
             .filter((i) => !i.permission || can(ctx.role, i.permission))
             .map((i) => (
@@ -126,7 +149,15 @@ export async function Shell({ ctx, children }: { ctx: AccountContext; children: 
     </>
   );
   return (
-    <NavDrawer label={t("label")} closeLabel={t("closeMenu")} nav={nav} footer={<ModeCard ctx={ctx} />}>
+    <NavDrawer
+      label={t("label")}
+      closeLabel={t("closeMenu")}
+      collapseLabel={t("collapseMenu")}
+      expandLabel={t("expandMenu")}
+      collapsedInitial={jar.get("ui-nav")?.value === "collapsed"}
+      nav={nav}
+      footer={<ModeCard ctx={ctx} />}
+    >
       <LineBand ctx={ctx} label={tl("line")} />
       <header className="sticky top-0 z-30 flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2 md:px-6">
         <MenuButton label={t("openMenu")} />

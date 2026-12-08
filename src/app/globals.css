@@ -109,6 +109,28 @@ body {
   }
 }
 
+/* Collapsed menu (md and up): an icon rail; names show as tooltips (title). */
+.nav-rail-only {
+  display: none;
+}
+@media (min-width: 48rem) {
+  nav[data-collapsed] .nav-rail-only {
+    display: flex;
+  }
+  nav[data-collapsed] .nav-label {
+    display: none;
+  }
+  nav[data-collapsed] .nav-item {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  nav[data-collapsed] .nav-group {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--color-line-soft);
+  }
+}
+
 /* ---------------------------------------------------------------------------------------------
    Appearance (profile menu): theme light / dark / system, and "Стар вид" while the redesign is
    tried out. Set on <html> by the root layout from the ui-theme / ui-style cookies

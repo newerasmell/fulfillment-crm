@@ -11,15 +11,16 @@ export function NavLink({ href, icon, label }: { href: string; icon: IconName; l
     <Link
       href={href}
       title={label}
+      aria-label={label}
       aria-current={active ? "page" : undefined}
-      className={`flex min-h-11 items-center gap-2.5 rounded-ctl px-2.5 no-underline md:min-h-8 ${
+      className={`nav-item flex min-h-11 items-center gap-2.5 rounded-ctl px-2.5 no-underline md:min-h-8 ${
         active
           ? "bg-accent-soft font-semibold text-accent-strong"
           : "text-ink-2 hover:bg-hover hover:text-ink"
       }`}
     >
       <Icon name={icon} className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="nav-label min-w-0 flex-1 truncate">{label}</span>
     </Link>
   );
 }

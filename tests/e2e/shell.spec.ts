@@ -135,3 +135,25 @@ test("profile menu: dark theme and the previous look are per browser and survive
   await expect(html).toHaveAttribute("data-theme", "light");
   await expect(html).toHaveAttribute("data-ui", "new");
 });
+
+test("the sidebar collapses to an icon rail and the choice survives a reload", async ({ page, context }) => {
+  await login(page);
+  const nav = page.getByRole("navigation", { name: "Основна навигация" });
+  await page.getByRole("button", { name: "Свий менюто" }).click();
+  await expect(nav).toHaveAttribute("data-collapsed", "true");
+  // Names are hidden, the links stay (named by their title tooltip).
+  await expect(nav.getByText("Поръчки", { exact: true })).toBeHidden();
+  await expect(nav.getByRole("link", { name: "Поръчки", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(nav).toHaveAttribute("data-collapsed", "true");
+  await page.getByRole("button", { name: "Разгъни менюто" }).click();
+  await expect(nav).not.toHaveAttribute("data-collapsed");
+  await expect(nav.getByText("Поръчки", { exact: true })).toBeVisible();
+  // On a phone a collapsed choice changes nothing: the drawer shows the names.
+  await page.getByRole("button", { name: "Свий менюто" }).click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.getByRole("button", { name: "Отвори менюто" }).click();
+  await expect(nav.getByText("Поръчки", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Разгъни менюто" })).toBeHidden();
+  await context.clearCookies({ name: "ui-nav" });
+});

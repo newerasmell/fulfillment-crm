@@ -14,17 +14,31 @@ const DrawerCtx = createContext<Ctx>({ open: false, toggle: () => {}, menuBtn: {
 export function NavDrawer({
   label,
   closeLabel,
+  collapseLabel,
+  expandLabel,
+  collapsedInitial,
   nav,
   footer,
   children,
 }: {
   label: string;
   closeLabel: string;
+  collapseLabel: string;
+  expandLabel: string;
+  /** From the ui-nav cookie, so a collapsed menu does not flash open on load. */
+  collapsedInitial: boolean;
   nav: React.ReactNode;
   footer: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // From md up the menu can shrink to an icon rail (owner request: more room in a small window).
+  const [collapsed, setCollapsed] = useState(collapsedInitial);
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    rememberCollapsed(next);
+  };
   const path = usePathname();
   const [lastPath, setLastPath] = useState(path);
   const closeBtn = useRef<HTMLButtonElement>(null);
@@ -75,9 +89,10 @@ export function NavDrawer({
         <nav
           id="side-nav"
           aria-label={label}
-          className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[85vw] flex-col border-r border-line bg-surface md:sticky md:top-0 md:z-auto md:h-screen md:w-[248px] md:max-w-none md:shrink-0 md:translate-x-0 ${
-            open ? "translate-x-0 shadow-xl" : "-translate-x-full max-md:invisible"
-          }`}
+          data-collapsed={collapsed || undefined}
+          className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[85vw] flex-col border-r border-line bg-surface md:sticky md:top-0 md:z-auto md:h-screen md:max-w-none md:shrink-0 md:translate-x-0 ${
+            collapsed ? "md:w-[60px]" : "md:w-[248px]"
+          } ${open ? "translate-x-0 shadow-xl" : "-translate-x-full max-md:invisible"}`}
         >
           <button
             ref={closeBtn}
@@ -94,7 +109,20 @@ export function NavDrawer({
           >
             {nav}
           </div>
-          <div className="border-t border-line p-2.5">{footer}</div>
+          <div className="border-t border-line p-2.5">
+            {footer}
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-controls="side-nav"
+              aria-label={collapsed ? expandLabel : collapseLabel}
+              title={collapsed ? expandLabel : collapseLabel}
+              className="nav-item mt-1 hidden min-h-8 w-full items-center gap-2 rounded-ctl px-2 text-[13px] text-muted hover:bg-hover hover:text-ink md:flex"
+            >
+              <Icon name={collapsed ? "chevronRight" : "chevronLeft"} size={16} className="shrink-0" />
+              <span className="nav-label">{collapsed ? expandLabel : collapseLabel}</span>
+            </button>
+          </div>
         </nav>
         {/* While the drawer is open (phones only) the page behind it is inert: Tab stays in the menu. */}
         <div className="flex min-w-0 flex-1 flex-col" inert={open || undefined}>
@@ -103,6 +131,12 @@ export function NavDrawer({
       </div>
     </DrawerCtx.Provider>
   );
+}
+
+/** Per browser, read by the server on the next load (Shell.tsx). Not sensitive, so a plain cookie. */
+function rememberCollapsed(collapsed: boolean) {
+  const secure = window.location.protocol === "https:" ? "; secure" : "";
+  document.cookie = `ui-nav=${collapsed ? "collapsed" : "open"}; path=/; max-age=31536000; samesite=lax${secure}`;
 }
 
 export function MenuButton({ label }: { label: string }) {
