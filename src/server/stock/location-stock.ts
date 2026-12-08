@@ -85,7 +85,7 @@ export async function storeLocationFor(
   });
 }
 
-/** „Acne …“, „AllSaints …“ (at most `max`, then "и още N"). */
+/** „Brand A …“, „Brand B …“ (at most `max`, then "и още N"). */
 export function lineNames(lines: LineRef[], max = 3) {
   const names = lines.slice(0, max).map((l) => `„${l.title}“`);
   return lines.length > max ? `${names.join(", ")} и още ${lines.length - max}` : names.join(", ");
