@@ -14,7 +14,7 @@ import {
   parseStoreParam,
 } from "@/server/orders";
 import { BulkBar, RowCheckbox, SelectAllCheckbox, SelectionProvider } from "./selection";
-import { StatusChip } from "./status";
+import { OrderStatusChip } from "./status";
 import { PullOrdersNow } from "./pull-now";
 import { StoreSelect } from "./store-select";
 import { myStoreIds, storesByLine } from "@/server/store-preferences";
@@ -299,7 +299,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                         </span>
                       </td>
                       <td className={`${tdCls} !align-top`}>
-                        <StatusChip status={o.status} />
+                        <OrderStatusChip status={o.status} missingStock={!!o.stockWait} />
                         {o.tasks.length > 0 && (
                           <ul
                             className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0 text-xs leading-snug"

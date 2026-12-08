@@ -18,6 +18,7 @@ import {
   type BatchView,
   type CanaryView,
 } from "@/server/fulfill";
+import { retryFailedFulfil } from "@/server/fulfill/writeback";
 import { webBoss } from "@/server/jobs/boss";
 import { recheckOrderTasks } from "@/server/order-tasks";
 import { confirmAbsentAndResend, requestWarehouseRecheck } from "@/server/outbox/recheck";
@@ -205,6 +206,26 @@ export async function setShipmentCarrierAction(input: {
     });
     revalidatePath(`/orders/${orderId}`);
     return { ok: true, released: r.released };
+  } catch (err) {
+    return toError(err);
+  }
+}
+
+/** „Опитай пак“ on a failed Shopify fulfilment row (owner report 2026-12-08); the sweep sends it within minutes. */
+export async function retryShopifyFulfilAction(input: {
+  orderId: string;
+  writeBackId: string;
+}): Promise<{ ok: true } | Fail> {
+  const ctx = await requireAccountContext();
+  try {
+    const orderId = Id.parse(input.orderId);
+    await retryFailedFulfil(
+      actorFrom(ctx),
+      { orderId, writeBackId: Id.parse(input.writeBackId) },
+      { ip: ctx.ip, userAgent: ctx.userAgent },
+    );
+    revalidatePath(`/orders/${orderId}`);
+    return { ok: true };
   } catch (err) {
     return toError(err);
   }

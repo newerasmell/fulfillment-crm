@@ -452,7 +452,7 @@
     "orderTag": {
       "title": "Only orders with a tag",
       "label": "Shopify tag",
-      "help": "Only orders with this Shopify tag (e.g. Confirmed) enter the work — checks, review, sending. The others wait in the “Awaiting tag” tab and enter on their own once the tag is added. Upper / lower case does not matter. Empty = all orders.",
+      "help": "Only orders with this Shopify tag (e.g. Confirmed) enter the work — checks, review, sending. The others wait in the “Awaiting tag” tab (except those followed in “Missing items”) and enter on their own once the tag is added. Upper / lower case does not matter. Empty = all orders.",
       "save": "Save",
       "saved": "Saved. Set aside (no tag): {setAside} · back in work: {released}.",
       "note": "Orders already sent to a warehouse are not touched."
@@ -788,6 +788,7 @@
     "UNKNOWN": "Unknown",
     "FULFILLED_EXTERNALLY": "Fulfilled outside the CRM",
     "AWAITING_TAG": "Awaiting tag",
+    "MISSING_STOCK": "Missing items",
     "QTY_HOLD": "Suspicious quantity"
   },
   "fhb": {
@@ -1774,7 +1775,16 @@
         "DELIVERED": "delivered",
         "FAILURE": "failed / returned"
       },
-      "noTracking": "no tracking"
+      "noTracking": "no tracking",
+      "retry": {
+        "button": "Try again",
+        "sending": "Sending…",
+        "queued": "Will be sent again within a few minutes.",
+        "failed": "That did not work — reload the page.",
+        "notRetryable": "Cannot be retried: the store is not LIVE, the shipment was cancelled or it is too late. Mark the order in Shopify by hand.",
+        "notFailed": "Already retried or not failed — reload the page.",
+        "hint": "Once the cause is fixed (e.g. \"Activate the products at this location\"): the CRM tries again. Nothing is marked twice."
+      }
     },
     "carrierPick": {
       "title": "Choose the carrier for Shopify",

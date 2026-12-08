@@ -12,7 +12,10 @@ import { TokenProvider } from "@/integrations/shopify/token";
 import { systemDb } from "@/server/db/client";
 import { euTestGroup, euTestOrder } from "@/server/eushipments/test-fixtures";
 import {
+  fulfilRetryable,
+  orderWriteBacks,
   processWriteBack,
+  retryFailedFulfil,
   sweepWriteBacks,
   WRITE_BACK_STALE_MS,
   WRITE_BACK_WINDOW_DAYS,
@@ -580,6 +583,28 @@ describe("Shopify write-back (DB, mocked Shopify)", () => {
       // Shopify refuses the move (e.g. the location does not stock the item): an operator task, nothing created.
       const b = await shipped();
       await sweepWriteBacks();
+      // The CRM's last inventory read: the line's variant is stocked at Location/2 only, not at the warehouse's.
+      const link = await db().storeVariantLink.create({
+        data: {
+          accountId: g.accountId,
+          storeId: g.store.id,
+          shopifyVariantGid: "gid://shopify/ProductVariant/9300001",
+          shopifyProductGid: "gid://shopify/Product/9300001",
+          title: "Sample",
+        },
+      });
+      await db().orderLine.updateMany({ where: { orderId: b.order.id }, data: { variantLinkId: link.id } });
+      await db().shopifyInventoryLevel.create({
+        data: {
+          accountId: g.accountId,
+          storeId: g.store.id,
+          variantLinkId: link.id,
+          locationGid: "gid://shopify/Location/2",
+          inventoryItemGid: "gid://shopify/InventoryItem/9300001",
+          available: 3,
+          fetchedAt: new Date(),
+        },
+      });
       const refused = fakeShopify({
         FulfillmentWriteBackRead: () => split(),
         FulfillmentOrderMoveWriteBack: () => ({
@@ -594,6 +619,16 @@ describe("Shopify write-back (DB, mocked Shopify)", () => {
         /^multiple_locations: move refused \(0 of 1 moved\): /,
       );
       expect(refused.count("FulfillmentWriteBack")).toBe(0);
+      // The task says in Bulgarian that the parcel goes anyway, which line is not stocked where, and what to do.
+      const notStocked = await db().alert.findFirstOrThrow({
+        where: { entityId: b.order.id, kind: "shopify_writeback_failed", status: { not: "RESOLVED" } },
+      });
+      expect(notStocked.title).toMatch(
+        /^Поръчка .+: Shopify не я записа като изпълнена — 1 артикул не е заведен в Shopify локацията на /,
+      );
+      expect(notStocked.body).toContain("НЕ променяйте поръчката в Shopify");
+      expect(notStocked.body).toMatch(/„.+“ не е заведен в Shopify локацията/);
+      expect(notStocked.body).toContain("„Активирай продуктите в тази локация“");
 
       // A row failed on a split order by the earlier code is due once more; the newer reasons never are.
       await db().shopifyWriteBack.update({
@@ -610,6 +645,153 @@ describe("Shopify write-back (DB, mocked Shopify)", () => {
       expect(await processWriteBack((await rowFor(b.f.id))!.id, refused.clients)).toBe("FAILED");
       await sweepWriteBacks();
       expect((await rowFor(b.f.id))!.status).toBe("FAILED");
+
+      // „Опитай пак“ (after the location was fixed): due again, the task closes, audited; only a FAILED FULFIL row.
+      const failedRow = (await rowFor(b.f.id))!;
+      const viewer = { ...g.owner, role: "VIEWER" as const };
+      await expect(
+        retryFailedFulfil(viewer, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toThrow();
+      await retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id });
+      expect((await rowFor(b.f.id))!).toMatchObject({ status: "PENDING", attempts: 0, lastError: null });
+      expect(
+        await db().alert.count({
+          where: { entityId: b.order.id, kind: "shopify_writeback_failed", status: { not: "RESOLVED" } },
+        }),
+      ).toBe(0);
+      expect(
+        await db().auditLog.count({ where: { entityId: failedRow.id, action: "shopify.writeback.retry" } }),
+      ).toBe(1);
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_failed" });
+      // Shopify refuses again: FAILED, a new task.
+      expect(await processWriteBack(failedRow.id, refused.clients)).toBe("FAILED");
+      expect(
+        await db().alert.count({
+          where: { entityId: b.order.id, kind: "shopify_writeback_failed", status: { not: "RESOLVED" } },
+        }),
+      ).toBe(1);
+      // Out of the actor's companies, another order's id, or a foreign row: not found (nothing changes).
+      await expect(
+        retryFailedFulfil(
+          { ...g.owner, companyScope: ["no-such-company"] },
+          { orderId: b.order.id, writeBackId: failedRow.id },
+        ),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: "other-order", writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(
+        retryFailedFulfil(
+          { ...g.owner, accountId: "other-account" },
+          { orderId: b.order.id, writeBackId: failedRow.id },
+        ),
+      ).rejects.toMatchObject({ code: "not_found" });
+      // Not LIVE any more: refused.
+      await setMode("DRY_RUN");
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_retryable" });
+      await setMode("LIVE");
+      // Shopify itself reported the fulfillment as failed: a retry cannot help, no button, refused.
+      await db().shopifyWriteBack.update({
+        where: { id: failedRow.id },
+        data: { lastError: "shopify_fulfillment_error" },
+      });
+      expect(
+        fulfilRetryable(
+          { ...failedRow, status: "FAILED", lastError: "shopify_fulfillment_error" },
+          new Date(),
+        ),
+      ).toBe(false);
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_retryable" });
+      expect((await rowFor(b.f.id))!.status).toBe("FAILED");
+      // The shipment cancelled, or the row out of the window: refused, and the order page shows no button.
+      await db().shopifyWriteBack.update({
+        where: { id: failedRow.id },
+        data: { lastError: "multiple_locations" },
+      });
+      const canRetry = async () =>
+        (await orderWriteBacks(g.accountId, b.order.id)).find((w) => w.id === failedRow.id)!.canRetry;
+      expect(await canRetry()).toBe(true);
+      await db().fulfillment.update({ where: { id: b.f.id }, data: { status: "CANCELLED" } });
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_retryable" });
+      expect(await canRetry()).toBe(false);
+      await db().fulfillment.update({ where: { id: b.f.id }, data: { status: "SHIPPED" } });
+      await db().shopifyWriteBack.update({
+        where: { id: failedRow.id },
+        data: { createdAt: new Date(Date.now() - (WRITE_BACK_WINDOW_DAYS + 1) * 86_400_000) },
+      });
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_retryable" });
+      expect(await canRetry()).toBe(false);
+      await db().shopifyWriteBack.update({ where: { id: failedRow.id }, data: { createdAt: new Date() } });
+      // A task of this kind already open (an older text): the new Bulgarian guidance is added to it, not lost.
+      await db().alert.updateMany({
+        where: { entityId: b.order.id, kind: "shopify_writeback_failed" },
+        data: { status: "RESOLVED" },
+      });
+      const older = await db().alert.create({
+        data: {
+          accountId: g.accountId,
+          kind: "shopify_writeback_failed",
+          isTask: true,
+          severity: "WARNING",
+          title: "Older text",
+          entityType: "Order",
+          entityId: b.order.id,
+        },
+      });
+      await retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id });
+      // (The retry closes the order's write-back tasks; reopened by hand to stand for one left open by another row.)
+      await db().alert.update({ where: { id: older.id }, data: { status: "OPEN" } });
+      expect(await processWriteBack(failedRow.id, refused.clients)).toBe("FAILED");
+      expect((await db().alert.findUniqueOrThrow({ where: { id: older.id } })).body).toContain(
+        "НЕ променяйте поръчката в Shopify",
+      );
+      // The same refusal again: the body does not grow.
+      const once = (await db().alert.findUniqueOrThrow({ where: { id: older.id } })).body;
+      await retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id });
+      await db().alert.update({ where: { id: older.id }, data: { status: "OPEN" } });
+      expect(await processWriteBack(failedRow.id, refused.clients)).toBe("FAILED");
+      expect((await db().alert.findUniqueOrThrow({ where: { id: older.id } })).body).toBe(once);
+      // A full body (2000 characters): the new case stays whole on top, the oldest text is cut.
+      await db().alert.update({ where: { id: older.id }, data: { body: "x".repeat(2000) } });
+      await retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id });
+      await db().alert.update({ where: { id: older.id }, data: { status: "OPEN" } });
+      expect(await processWriteBack(failedRow.id, refused.clients)).toBe("FAILED");
+      const full = (await db().alert.findUniqueOrThrow({ where: { id: older.id } })).body!;
+      expect(full).toHaveLength(2000);
+      expect(full).toMatch(/^Поръчка .+: Shopify не я записа като изпълнена/);
+      expect(full).toContain("НЕ променяйте поръчката в Shopify");
+      // The location activated, „Опитай пак“: moved, exactly one fulfillment, SENT; a second press does nothing.
+      await retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id });
+      const fixed = fakeShopify({
+        FulfillmentWriteBackRead: [() => split(), () => merged()],
+        FulfillmentOrderMoveWriteBack: () => ({
+          fulfillmentOrderMove: {
+            movedFulfillmentOrder: { id: `${FO_GID}2`, status: "OPEN" },
+            userErrors: [],
+          },
+        }),
+        FulfillmentWriteBack: () => ({
+          fulfillmentCreate: {
+            fulfillment: { id: "gid://shopify/Fulfillment/78", status: "SUCCESS" },
+            userErrors: [],
+          },
+        }),
+      });
+      expect(await processWriteBack(failedRow.id, fixed.clients)).toBe("SENT");
+      expect(fixed.count("FulfillmentWriteBack")).toBe(1);
+      await expect(
+        retryFailedFulfil(g.owner, { orderId: b.order.id, writeBackId: failedRow.id }),
+      ).rejects.toMatchObject({ code: "not_failed" });
 
       // The move's answer is lost: tried again later; that attempt reads the moved order and moves nothing twice.
       const c = await shipped();

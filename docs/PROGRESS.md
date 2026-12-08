@@ -787,6 +787,35 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   browser; „‹ Свий менюто“ at its foot); in the rail each warehouse connection still shows its mode as a coloured
   letter. Decision: the account / line / company switchers are hidden in the rail (expand to switch; the line band
   still shows the line).
+- 2026-12-08 „Чака таг“ vs „Липсващи артикули“ (owner report): a warehouse cancel for „Няма наличност“ takes the
+  store's confirmation tag away on purpose (it comes back from „Липсващи артикули“ when the stock does), so the order
+  is AWAITING_TAG while followed there — and looked stuck in the „Чака таг“ tab. Decision: that tab and its count
+  leave out orders with an OrderStockWait row (a search still finds them there, marked); the order page and the list
+  show a „Липсващи артикули“ chip linking there instead of „Чака таг“. No change to tags or statuses.
+- 2026-12-08 Shopify would not take a fulfilment (owner report, an order sent to a warehouse whose Shopify location
+  did not stock two of its lines): Shopify's "All line items must be stocked at the same location" was read as "out
+  of stock" and a line was removed in Shopify from a parcel already packed. Now:
+  1. the FULFIL task is in Bulgarian and says first that the parcel goes anyway and the Shopify order must not be
+     changed; for a refused move it names the lines not stocked at the warehouse's location only when the CRM's
+     last read of the levels shows it (else "some of" the moved lines — no guess stated as fact) and the fix
+     („Активирай продуктите в тази локация“); for Shopify's own fulfillment errors it says a retry will not help;
+  2. „Опитай пак“ on a FAILED FULFIL row (orders.fulfill, company scope, audited): only for a LIVE store, a
+     writable shipment, inside the write-back window and not after Shopify's own fulfillment error; due again, the
+     order's tasks are settled at once; the sender reads first and keeps the read-back key, so nothing is
+     fulfilled twice;
+  3. a soft check `stock.shopify_location_not_stocked` before sending, only when Shopify would split the order
+     (no single location stocks every line by the last read; Shopify order, store not READ_ONLY, warehouse mapped
+     to a location);
+  4. a Shopify change while a shipment is queued, being sent, accepted, processing, on hold, blocked or in an
+     unmapped status at the warehouse is a CRITICAL task in Bulgarian listing what changed (items by variant —
+     removed and added again is no change —, total, address, contact; payment only on a COD parcel, e.g. "платена
+     в Shopify" = the customer would pay twice); an open task is escalated and later changes are appended. A
+     payment-only change on a prepaid order, and anything after shipping, stays the old WARNING.
+  „Опитай пак“ shows only where the server would take it (LIVE store, writable shipment, window, reason).
+  Decision: activation stays an owner's click (not automatic on a refused move).
+  Decision: the FULFIL and order-change task texts are stored in Bulgarian only (owner's request; the operators read
+  Bulgarian) — an exception to the i18n-key rule for UI copy; the other write-back task titles are still English.
+  A later case on an open task goes on top of its body (the 2000-character limit cuts the oldest).
 
 ## Open questions
 See SPEC.md §11.

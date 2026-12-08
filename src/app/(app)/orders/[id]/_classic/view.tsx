@@ -1,3 +1,4 @@
+import { WriteBackRetry } from "../writeback-retry";
 import { ConfirmDeletedByHand } from "../confirm-deleted";
 import { ManualLinkBlock } from "../manual-link-block";
 import { OrderComments } from "../comments";
@@ -34,7 +35,7 @@ import { CarrierPick } from "../carrier-pick";
 import { CARRIER_TASK, CARRIER_UNKNOWN, orderWriteBacks } from "@/server/fulfill";
 import { SHOPIFY_TRACKING_COMPANIES } from "@/integrations/shopify/fulfillments";
 import { FulfillButton } from "../../selection";
-import { StatusChip } from "../../status";
+import { OrderStatusChip, StatusChip } from "../../status";
 import {
   CHOICE_STATUSES,
   rerouteView,
@@ -240,7 +241,7 @@ export async function ClassicOrderView({
         }
       />
       <div className="flex flex-wrap items-center gap-3">
-        <StatusChip status={order.status} />
+        <OrderStatusChip status={order.status} missingStock={!!order.stockWait} />
         <span className="text-muted">
           Shopify: {order.shopifyFinancialStatus ?? "—"} / {order.shopifyFulfillmentStatus ?? "—"}
         </span>
@@ -870,6 +871,9 @@ export async function ClassicOrderView({
                     {tw(`status.${w.status}`)}
                   </span>
                   {w.lastError && <span className="text-sm text-warn">{w.lastError}</span>}
+                  {w.canRetry && can(ctx.role, "orders.fulfill") && (
+                    <WriteBackRetry orderId={order.id} writeBackId={w.id} />
+                  )}
                 </span>
                 {w.request && can(ctx.role, "outbox.payloads") && (
                   <details>
