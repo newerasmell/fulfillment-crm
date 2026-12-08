@@ -177,36 +177,40 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                 )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse">
+            <div className="relative overflow-x-auto">
+              {/* relative: the sr-only header separators stay inside this scroll box (else they widen the page). */}
+              <table className="w-full min-w-[1040px] table-fixed border-collapse">
                 <thead>
-                  {/* Compact: every column but the last is as wide as its content; "Статус" takes the rest and
+                  {/* Number and total have fixed widths; customer and warehouse stretch with the screen (min 1040px, then
+                      sideways scroll) and long names end in "…". "Статус" takes the rest and
                       carries the order's open issues and last comment (owner: the list looked scattered). */}
                   <tr>
                     <th className={`${thCls} w-10`}>
                       <SelectAllCheckbox />
                     </th>
-                    <th className={`${thCls} w-px whitespace-nowrap`}>
+                    <th className={`${thCls} w-[136px] overflow-hidden text-ellipsis whitespace-nowrap`}>
                       {t("number")}
                       <span className="sr-only"> / </span>
-                      <span className="block font-normal">{t("placed")}</span>
+                      <span className="block truncate font-normal">{t("placed")}</span>
                     </th>
-                    <th className={`${thCls} w-px whitespace-nowrap`}>
+                    <th className={`${thCls} w-[18%] overflow-hidden text-ellipsis whitespace-nowrap`}>
                       {t("customer")}
                       <span className="sr-only"> / </span>
-                      <span className="block font-normal">
+                      <span className="block truncate font-normal">
                         {t("country")} · {t("store")}
                       </span>
                     </th>
-                    <th className={`${thCls} w-px whitespace-nowrap`}>
+                    <th className={`${thCls} w-[22%] overflow-hidden text-ellipsis whitespace-nowrap`}>
                       {tl("warehouse")}
                       <span className="sr-only"> / </span>
-                      <span className="block font-normal">{tl("companyAndLine")}</span>
+                      <span className="block truncate font-normal">{tl("companyAndLine")}</span>
                     </th>
-                    <th className={`${thCls} w-px whitespace-nowrap text-right`}>
+                    <th
+                      className={`${thCls} w-[172px] overflow-hidden text-ellipsis whitespace-nowrap text-right`}
+                    >
                       {t("total")}
                       <span className="sr-only"> / </span>
-                      <span className="block font-normal">
+                      <span className="block truncate font-normal">
                         {t("items")} · {t("payment")}
                       </span>
                     </th>
@@ -224,7 +228,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       <td className={`${tdCls} !align-top`}>
                         <RowCheckbox id={o.id} label={o.number} />
                       </td>
-                      <td className={`${tdCls} w-px whitespace-nowrap !align-top`}>
+                      <td className={`${tdCls} !align-top`}>
                         <Link
                           id={`order-${o.id}`}
                           href={`/orders/${o.id}?${listQuery}`}
@@ -233,56 +237,59 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                           {o.number}
                         </Link>
                         {o.tags.includes("shopify-test") && (
-                          <span className="ml-2 rounded-full bg-warn-bg px-2 py-0.5 text-xs text-warn">
+                          <span className="ml-1.5 inline-block rounded-full bg-warn-bg px-2 py-0.5 text-xs text-warn">
                             {t("test")}
                           </span>
                         )}
-                        <span className="block text-xs text-muted">
+                        <span className="block text-xs whitespace-nowrap text-muted">
                           {format.dateTime(o.placedAt, { dateStyle: "short", timeStyle: "short" })}
                         </span>
                       </td>
-                      <td className={`${tdCls} w-px whitespace-nowrap !align-top`}>
-                        <span className="block max-w-[200px] truncate" title={o.customerName ?? undefined}>
+                      <td className={`${tdCls} overflow-hidden whitespace-nowrap !align-top`}>
+                        <span className="block truncate" title={o.customerName ?? undefined}>
                           {o.customerName ?? "—"}
                         </span>
-                        <span
-                          className="block max-w-[200px] truncate text-xs text-muted"
-                          title={o.store?.name}
-                        >
+                        <span className="block truncate text-xs text-muted" title={o.store?.name}>
                           <span className="font-mono">{o.countryCode ?? "—"}</span> · {o.store?.name ?? "—"}
                         </span>
                       </td>
-                      <td className={`${tdCls} w-px whitespace-nowrap !align-top`}>
+                      <td className={`${tdCls} overflow-hidden whitespace-nowrap !align-top`}>
                         {o.warehouse ? (
                           <span className="flex items-center gap-1.5">
                             <span
                               aria-hidden
                               className={`size-2 shrink-0 rounded-full ${o.warehouse.type === "EUSHIPMENTS" ? "bg-eu" : "bg-fhb"}`}
                             />
-                            <span className="max-w-[180px] truncate" title={o.warehouse.name}>
+                            <span className="min-w-0 truncate" title={o.warehouse.name}>
                               {o.warehouse.name}
                             </span>
-                            {o.warehouse.otherCompany && (
-                              <span
-                                data-testid="other-company-warehouse"
-                                title={tl("otherCompanyHint", { company: o.warehouse.companyName ?? "" })}
-                                className="rounded-full bg-warn-bg px-1.5 text-[11px] leading-[18px] text-warn"
-                              >
-                                {tl("otherCompanyWarehouse")}
-                              </span>
-                            )}
                           </span>
                         ) : (
                           <span className="text-muted">—</span>
                         )}
+                        {o.warehouse?.otherCompany && (
+                          <span
+                            data-testid="other-company-warehouse"
+                            title={tl("otherCompanyHint", { company: o.warehouse.companyName ?? "" })}
+                            className="mt-0.5 inline-block rounded-full bg-warn-bg px-1.5 text-[11px] leading-[18px] text-warn"
+                          >
+                            {tl("otherCompanyWarehouse")}
+                          </span>
+                        )}
                         <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
                           {o.company?.line && (
-                            <LineChip name={o.company.line.name} color={o.company.line.color} />
+                            <LineChip
+                              name={o.company.line.name}
+                              color={o.company.line.color}
+                              className="max-w-[50%] shrink-0 truncate"
+                            />
                           )}
-                          {o.company?.name ?? "—"}
+                          <span className="min-w-0 truncate" title={o.company?.name}>
+                            {o.company?.name ?? "—"}
+                          </span>
                         </span>
                       </td>
-                      <td className={`${tdCls} w-px whitespace-nowrap text-right !align-top`}>
+                      <td className={`${tdCls} text-right whitespace-nowrap !align-top`}>
                         <span className="block font-mono">
                           {format.number(Number(o.total), { style: "currency", currency: o.currency })}
                         </span>
@@ -291,7 +298,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                           {o.paymentMethod === "COD" ? t("cod") : t("prepaid")}
                         </span>
                       </td>
-                      <td className={`${tdCls} min-w-[240px] !align-top`}>
+                      <td className={`${tdCls} !align-top`}>
                         <StatusChip status={o.status} />
                         {o.tasks.length > 0 && (
                           <ul

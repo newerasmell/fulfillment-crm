@@ -751,6 +751,11 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
 - 2026-12-08 After going live (owner feedback): theme and Нов / Стар switches visible in the header, header
   controls aligned right, slim menu scrollbar; orders list compact (6 columns, every column but „Статус“ as wide as
   its content, open issues and the last comment under the status chip) so „С грешки“ no longer scrolls sideways.
+- 2026-12-08 Orders list stretches with the screen (number and total fixed, customer and warehouse in %, status
+  takes the rest; min 1040px then sideways scroll). Sidebar can collapse to an icon rail (md+, cookie ui-nav per
+  browser; „‹ Свий менюто“ at its foot); in the rail each warehouse connection still shows its mode as a coloured
+  letter. Decision: the account / line / company switchers are hidden in the rail (expand to switch; the line band
+  still shows the line).
 
 ## Open questions
 See SPEC.md §11.
