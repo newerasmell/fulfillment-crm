@@ -178,22 +178,38 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse whitespace-nowrap">
+              <table className="w-full border-collapse">
                 <thead>
+                  {/* Compact: every column but the last is as wide as its content; "Статус" takes the rest and
+                      carries the order's open issues and last comment (owner: the list looked scattered). */}
                   <tr>
                     <th className={`${thCls} w-10`}>
                       <SelectAllCheckbox />
                     </th>
-                    <th className={thCls}>{t("number")}</th>
-                    <th className={thCls}>{t("placed")}</th>
-                    <th className={thCls}>{t("customer")}</th>
-                    <th className={thCls}>{t("store")}</th>
-                    <th className={thCls}>{tl("companyAndLine")}</th>
-                    <th className={thCls}>{tl("warehouse")}</th>
-                    <th className={thCls}>{t("country")}</th>
-                    <th className={thCls}>{t("items")}</th>
-                    <th className={`${thCls} text-right`}>{t("total")}</th>
-                    <th className={thCls}>{t("payment")}</th>
+                    <th className={`${thCls} w-px whitespace-nowrap`}>
+                      {t("number")}
+                      <span className="sr-only"> / </span>
+                      <span className="block font-normal">{t("placed")}</span>
+                    </th>
+                    <th className={`${thCls} w-px whitespace-nowrap`}>
+                      {t("customer")}
+                      <span className="sr-only"> / </span>
+                      <span className="block font-normal">
+                        {t("country")} · {t("store")}
+                      </span>
+                    </th>
+                    <th className={`${thCls} w-px whitespace-nowrap`}>
+                      {tl("warehouse")}
+                      <span className="sr-only"> / </span>
+                      <span className="block font-normal">{tl("companyAndLine")}</span>
+                    </th>
+                    <th className={`${thCls} w-px whitespace-nowrap text-right`}>
+                      {t("total")}
+                      <span className="sr-only"> / </span>
+                      <span className="block font-normal">
+                        {t("items")} · {t("payment")}
+                      </span>
+                    </th>
                     <th className={thCls}>{t("status")}</th>
                   </tr>
                 </thead>
@@ -205,11 +221,12 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       className={o.paymentMethod === "COD" ? "hover:bg-hover" : "bg-ok-bg/60 hover:bg-hover"}
                       data-prepaid={o.paymentMethod === "COD" ? undefined : "1"}
                     >
-                      <td className={tdCls}>
+                      <td className={`${tdCls} !align-top`}>
                         <RowCheckbox id={o.id} label={o.number} />
                       </td>
-                      <td className={tdCls}>
+                      <td className={`${tdCls} w-px whitespace-nowrap !align-top`}>
                         <Link
+                          id={`order-${o.id}`}
                           href={`/orders/${o.id}?${listQuery}`}
                           className="font-mono font-medium text-accent hover:underline"
                         >
@@ -220,39 +237,36 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                             {t("test")}
                           </span>
                         )}
-                      </td>
-                      <td className={`${tdCls} text-muted`}>
-                        {format.dateTime(o.placedAt, { dateStyle: "short", timeStyle: "short" })}
-                      </td>
-                      <td className={tdCls}>{o.customerName ?? "—"}</td>
-                      <td className={tdCls}>{o.store?.name ?? "—"}</td>
-                      <td className={tdCls}>
-                        <span className="flex flex-wrap items-center gap-1">
-                          {o.company?.line && (
-                            <LineChip name={o.company.line.name} color={o.company.line.color} />
-                          )}
-                          {o.company && (
-                            <span className="rounded-full bg-hover px-2 py-0.5 text-xs">
-                              {o.company.name}
-                            </span>
-                          )}
+                        <span className="block text-xs text-muted">
+                          {format.dateTime(o.placedAt, { dateStyle: "short", timeStyle: "short" })}
                         </span>
                       </td>
-                      <td className={tdCls}>
+                      <td className={`${tdCls} w-px whitespace-nowrap !align-top`}>
+                        <span className="block max-w-[200px] truncate" title={o.customerName ?? undefined}>
+                          {o.customerName ?? "—"}
+                        </span>
+                        <span
+                          className="block max-w-[200px] truncate text-xs text-muted"
+                          title={o.store?.name}
+                        >
+                          <span className="font-mono">{o.countryCode ?? "—"}</span> · {o.store?.name ?? "—"}
+                        </span>
+                      </td>
+                      <td className={`${tdCls} w-px whitespace-nowrap !align-top`}>
                         {o.warehouse ? (
-                          <span className="flex flex-col gap-0.5">
-                            <span className="flex items-center gap-1.5 text-[13px]">
-                              <span
-                                aria-hidden
-                                className={`size-2 rounded-full ${o.warehouse.type === "EUSHIPMENTS" ? "bg-eu" : "bg-fhb"}`}
-                              />
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              aria-hidden
+                              className={`size-2 shrink-0 rounded-full ${o.warehouse.type === "EUSHIPMENTS" ? "bg-eu" : "bg-fhb"}`}
+                            />
+                            <span className="max-w-[180px] truncate" title={o.warehouse.name}>
                               {o.warehouse.name}
                             </span>
                             {o.warehouse.otherCompany && (
                               <span
                                 data-testid="other-company-warehouse"
                                 title={tl("otherCompanyHint", { company: o.warehouse.companyName ?? "" })}
-                                className="w-fit rounded-full bg-warn-bg px-2 py-0.5 text-xs text-warn"
+                                className="rounded-full bg-warn-bg px-1.5 text-[11px] leading-[18px] text-warn"
                               >
                                 {tl("otherCompanyWarehouse")}
                               </span>
@@ -261,18 +275,57 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                         ) : (
                           <span className="text-muted">—</span>
                         )}
+                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                          {o.company?.line && (
+                            <LineChip name={o.company.line.name} color={o.company.line.color} />
+                          )}
+                          {o.company?.name ?? "—"}
+                        </span>
                       </td>
-                      <td className={`${tdCls} font-mono`}>{o.countryCode ?? "—"}</td>
-                      <td className={tdCls}>{o._count.lines}</td>
-                      <td className={`${tdCls} text-right font-mono`}>
-                        {format.number(Number(o.total), { style: "currency", currency: o.currency })}
+                      <td className={`${tdCls} w-px whitespace-nowrap text-right !align-top`}>
+                        <span className="block font-mono">
+                          {format.number(Number(o.total), { style: "currency", currency: o.currency })}
+                        </span>
+                        <span className="block text-xs text-muted">
+                          <span className="font-mono">×{o._count.lines}</span> ·{" "}
+                          {o.paymentMethod === "COD" ? t("cod") : t("prepaid")}
+                        </span>
                       </td>
-                      <td className={tdCls}>{o.paymentMethod === "COD" ? t("cod") : t("prepaid")}</td>
-                      <td className={tdCls}>
+                      <td className={`${tdCls} min-w-[240px] !align-top`}>
                         <StatusChip status={o.status} />
+                        {o.tasks.length > 0 && (
+                          <ul
+                            className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0 text-xs leading-snug"
+                            data-testid="order-issue-reasons"
+                          >
+                            {o.tasks.slice(0, 3).map((task, i) => (
+                              <li
+                                key={i}
+                                className="line-clamp-2 text-warn"
+                                title={task.stuckIn && task.stuckIn !== "SHIPPED" ? undefined : task.title}
+                              >
+                                <span aria-hidden>⚠ </span>
+                                {task.stuckIn && task.stuckIn !== "SHIPPED"
+                                  ? t("issueStuck", {
+                                      status: tStatus.has(task.stuckIn)
+                                        ? tStatus(task.stuckIn)
+                                        : task.stuckIn,
+                                      since: format.dateTime(task.since, { dateStyle: "short" }),
+                                    })
+                                  : task.title}
+                              </li>
+                            ))}
+                            {o.tasks.length > 3 && <li className="text-muted">+{o.tasks.length - 3}</li>}
+                            {mayCloseTasks && (
+                              <li>
+                                <CloseTasks orderIds={[o.id]} />
+                              </li>
+                            )}
+                          </ul>
+                        )}
                         {o.lastComment && (
                           <p
-                            className="m-0 mt-1 max-w-[280px] text-xs text-ink-2"
+                            className="m-0 mt-1 line-clamp-2 text-xs leading-snug text-ink-2"
                             data-testid="order-last-comment"
                             title={o.lastComment.body}
                           >
@@ -287,31 +340,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                               ? `${o.lastComment.body.slice(0, 120)}…`
                               : o.lastComment.body}
                           </p>
-                        )}
-                        {o.tasks.length > 0 && (
-                          <ul
-                            className="m-0 mt-1 flex max-w-[280px] list-none flex-col gap-0.5 p-0 text-xs text-warn"
-                            data-testid="order-issue-reasons"
-                          >
-                            {o.tasks.slice(0, 3).map((task, i) => (
-                              <li key={i}>
-                                {task.stuckIn && task.stuckIn !== "SHIPPED"
-                                  ? t("issueStuck", {
-                                      status: tStatus.has(task.stuckIn)
-                                        ? tStatus(task.stuckIn)
-                                        : task.stuckIn,
-                                      since: format.dateTime(task.since, { dateStyle: "short" }),
-                                    })
-                                  : task.title}
-                              </li>
-                            ))}
-                            {o.tasks.length > 3 && <li>+{o.tasks.length - 3}</li>}
-                            {mayCloseTasks && (
-                              <li>
-                                <CloseTasks orderIds={[o.id]} />
-                              </li>
-                            )}
-                          </ul>
                         )}
                       </td>
                     </tr>
