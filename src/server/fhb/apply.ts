@@ -1,4 +1,4 @@
-import type { AlertSeverity, Prisma } from "@/generated/prisma/client";
+import type { AlertSeverity, CrmOrderStatus, Prisma } from "@/generated/prisma/client";
 import type { FhbResultEvent } from "@/integrations/fhb-v3/adapter";
 import { mapFhbOrderView, mapFhbProductView } from "@/integrations/fhb-v3/mapper";
 import type { FhbOrderView, FhbProductView, FhbStockReceiptView } from "@/integrations/fhb-v3/schemas";
@@ -75,6 +75,9 @@ export function fhbStornoBase(externalId: string): string | null {
   return i > 0 ? externalId.slice(0, i) : null;
 }
 
+/** Shipment statuses that do not count as active (the DB guard crm_fulfillment_one_active uses the same set). */
+const INACTIVE: ReadonlySet<CrmOrderStatus> = new Set<CrmOrderStatus>(["SUBMIT_FAILED", "CANCELLED"]);
+
 export async function applyFhbOrderView(
   accountId: string,
   connectionId: string,
@@ -107,14 +110,30 @@ export async function applyFhbOrderView(
         ? await tx.fulfillment.findFirst({ where: { connectionId, vendorUid: m.vendorUid } })
         : null);
     if (!f) return null;
-    // Replaced by a confirmed reroute (P4-09): the vendor's late view is kept, but never reactivates it.
-    const superseded = await isSupersededShipment(tx, f.id);
     const shipmentStatus = cancelled ? "CANCELLED" : m.mapping.status;
-    const changed = f.rawStatus !== m.mapping.raw || f.status !== shipmentStatus;
+    // Replaced by a confirmed reroute (P4-09): the vendor's late view is kept, but never reactivates it.
+    const rerouted = await isSupersededShipment(tx, f.id);
+    // A shipment the CRM already closed (SUBMIT_FAILED / CANCELLED) while the order has ANOTHER active shipment: the
+    // order belongs to that one. Whatever the warehouse says about the closed one (even STORNO after a person
+    // cancelled the duplicate in ZOE) never moves the order (production 2026-11-29: the DB guard
+    // crm_two_active_shipments rejected reactivating it, and every orders / rma sync of the connection failed).
+    const otherActive =
+      INACTIVE.has(f.status) &&
+      !!(await tx.fulfillment.findFirst({
+        where: { orderId: f.orderId, id: { not: f.id }, status: { notIn: [...INACTIVE] } },
+        select: { id: true },
+      }));
+    // The warehouse reports it as active: it may really hold two orders — a person checks (task below).
+    // (FHB "rejected" will not ship it: no duplicate to look for; its own task follows below.)
+    const conflict =
+      otherActive && !INACTIVE.has(shipmentStatus) && !rerouted && m.mapping.alert !== "rejected";
+    const superseded = rerouted || (otherActive && !INACTIVE.has(shipmentStatus));
+    const keptStatus = superseded ? f.status : shipmentStatus;
+    const changed = f.rawStatus !== m.mapping.raw || f.status !== keptStatus;
     await tx.fulfillment.update({
       where: { id: f.id },
       data: {
-        status: superseded ? f.status : shipmentStatus,
+        status: keptStatus,
         rawStatus: m.mapping.raw,
         vendorUid: m.vendorUid ?? f.vendorUid,
         carrier: m.carrier ?? f.carrier,
@@ -128,12 +147,14 @@ export async function applyFhbOrderView(
     });
     // EXCEPTION, not BLOCKED: the order already shows as shipped, and only EXCEPTION may follow from there; a person
     // then cancels it or sends it again (restart).
-    await followShipment(tx, f.orderId, stornoCarrier ? "EXCEPTION" : m.mapping.status, `fhb:${source}`, {
-      fulfillmentId: f.id,
-    });
+    // The order follows its active shipment, never a closed one the warehouse still reports.
+    if (!otherActive)
+      await followShipment(tx, f.orderId, stornoCarrier ? "EXCEPTION" : m.mapping.status, `fhb:${source}`, {
+        fulfillmentId: f.id,
+      });
     // The carrier's own events (FHB stays "sent" while the carrier returns the parcel): stored once each.
     await recordCourierEvents(tx, { accountId, fulfillmentId: f.id, events: courierEvents(view), now });
-    if ((superseded ? f.status : shipmentStatus) === "SHIPPED")
+    if (keptStatus === "SHIPPED" && !otherActive)
       await openReturningTask(tx, {
         accountId,
         orderId: f.orderId,
@@ -149,8 +170,10 @@ export async function applyFhbOrderView(
           occurredAt: now,
           source: `fhb:${source}`,
           rawStatus: m.mapping.raw,
-          status: shipmentStatus,
+          // What the shipment IS; what the warehouse said is in the payload when it differs.
+          status: keptStatus,
           payload: json({
+            ...(keptStatus !== shipmentStatus ? { vendorStatus: shipmentStatus } : {}),
             trackingNumbers: m.trackingNumbers,
             vendorUid: m.vendorUid,
             ...(storno ? { stornoId: m.externalId } : {}),
@@ -159,8 +182,30 @@ export async function applyFhbOrderView(
         },
       });
     }
+    if (conflict) {
+      // In the same transaction as the new rawStatus: once saved, the view is not applied again (sync "changed"
+      // check), so an alert raised afterwards could be lost — and with it a possible duplicate at the warehouse.
+      const kind = "fhb_closed_shipment_active";
+      const open = await tx.alert.findFirst({
+        where: { kind, entityType: "Fulfillment", entityId: f.id, status: { not: "RESOLVED" } },
+        select: { id: true },
+      });
+      if (!open)
+        await tx.alert.create({
+          data: {
+            accountId,
+            kind,
+            severity: "CRITICAL",
+            isTask: true,
+            title: `FHB: пратка ${f.externalId.slice(0, 64)} е затворена в CRM (${f.status}), а в склада е „${m.mapping.known ? (m.mapping.raw ?? "").slice(0, 40) : "?"}“ и поръчката има друга активна пратка — проверете в ZOE за двойна поръчка и анулирайте излишната`,
+            entityType: "Fulfillment",
+            entityId: f.id,
+          },
+        });
+    }
     return {
       fulfillmentId: f.id,
+      otherActive,
       variableSymbolMismatch:
         !!m.variableSymbol && !!f.variableSymbol && m.variableSymbol !== f.variableSymbol,
     };
@@ -178,16 +223,19 @@ export async function applyFhbOrderView(
       entityId: result.fulfillmentId,
     });
   } else if (cancelled) {
-    await raiseAlertOnce(accountId, {
-      kind: "fhb_order_cancelled_in_zoe",
-      severity: "CRITICAL",
-      isTask: true,
-      title: stornoCarrier
-        ? `FHB: поръчка ${m.externalId} е анулирана в ZOE (куриер „${m.carrier}“) — вижте тикета в ZOE, изпратете я от друг склад или я откажете в Shopify`
-        : `FHB: поръчка ${storno} е анулирана в ZOE — изпратете я отново или я откажете в Shopify`,
-      entityType: "Fulfillment",
-      entityId: result.fulfillmentId,
-    });
+    // A closed duplicate cancelled in ZOE while the order's real shipment is active needs nobody (and is not
+    // "rejected" either: FHB returns a STORNO as status rejected).
+    if (!result.otherActive)
+      await raiseAlertOnce(accountId, {
+        kind: "fhb_order_cancelled_in_zoe",
+        severity: "CRITICAL",
+        isTask: true,
+        title: stornoCarrier
+          ? `FHB: поръчка ${m.externalId} е анулирана в ZOE (куриер „${m.carrier}“) — вижте тикета в ZOE, изпратете я от друг склад или я откажете в Shopify`
+          : `FHB: поръчка ${storno} е анулирана в ZOE — изпратете я отново или я откажете в Shopify`,
+        entityType: "Fulfillment",
+        entityId: result.fulfillmentId,
+      });
   } else if (m.mapping.alert === "rejected") {
     await raiseAlertOnce(accountId, {
       kind: "fhb_order_rejected",

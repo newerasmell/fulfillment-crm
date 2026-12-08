@@ -14,6 +14,9 @@ import { canSeeDryRuns, MIRROR_TABS, type MirrorTab } from "@/server/eushipments
 import { EuModeStepper, EuSettingsForm, EuTokenForm } from "../forms";
 import { Freshness, TabLabel, TestBadge, WarehouseChip } from "../ui";
 import { MirrorTabContent } from "./tabs";
+import { DryRunBacklog } from "@/app/(app)/warehouses/dry-run-backlog";
+import { dryRunBacklogCount } from "@/server/fulfill/dry-run-backlog";
+import { MAX_BATCH } from "@/server/fulfill/batch";
 
 type Search = { tab?: string; q?: string; filter?: string; page?: string };
 
@@ -43,6 +46,7 @@ export default async function EuShipmentsConnectionPage({
   const manage = can(ctx.role, "connections.manage");
   const canSync = can(ctx.role, "eushipments.sync");
   const hrefFor = (next: MirrorTab) => `/warehouses/eushipments/${id}?tab=${next}`;
+  const backlog = can(ctx.role, "orders.fulfill") ? await dryRunBacklogCount(actorFrom(ctx), id) : 0;
 
   return (
     <>
@@ -55,6 +59,7 @@ export default async function EuShipmentsConnectionPage({
           </Link>
         }
       />
+      <DryRunBacklog connectionId={id} count={backlog} max={MAX_BATCH} />
       <Card>
         <div className="flex flex-wrap items-center gap-3">
           <WarehouseChip />

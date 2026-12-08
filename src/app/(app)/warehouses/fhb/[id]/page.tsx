@@ -27,6 +27,9 @@ import {
   SyncButton,
 } from "../forms";
 import { FhbChip, Freshness, Pager, Tabs, hrefWith, monoCls } from "../ui";
+import { DryRunBacklog } from "@/app/(app)/warehouses/dry-run-backlog";
+import { dryRunBacklogCount } from "@/server/fulfill/dry-run-backlog";
+import { MAX_BATCH } from "@/server/fulfill/batch";
 
 /**
  * FHB mirror for one connection (SPEC §6.7, DESIGN screen 5 mirror section): tabs follow ZOE's own menu with the
@@ -81,6 +84,7 @@ export default async function FhbConnectionPage({
     throw err;
   }
   const base = `/warehouses/fhb/${id}`;
+  const backlog = can(ctx.role, "orders.fulfill") ? await dryRunBacklogCount(actorFrom(ctx), id) : 0;
   const tab: TabKey = (TABS.find((x) => x.key === sp.tab)?.key ?? "products") as TabKey;
   const page = Math.max(1, Number(sp.page) || 1);
   const q = sp.q ?? "";
@@ -678,6 +682,7 @@ export default async function FhbConnectionPage({
           </div>
         }
       />
+      <DryRunBacklog connectionId={id} count={backlog} max={MAX_BATCH} />
       <Tabs
         label={t("tabs.label")}
         items={TABS.map((x) => ({

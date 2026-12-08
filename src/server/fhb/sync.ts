@@ -390,6 +390,40 @@ export async function upsertFhbOrders(
       storedKeys.set(e.fulfillmentId, set);
     }
   let applied = 0;
+  let failed = 0;
+  // One shipment the CRM cannot apply never stops the page (2026-11-29: one order failed every orders / rma sync
+  // of a connection for days). It gets its own task; the rest of the warehouse keeps syncing.
+  const apply = async (view: FhbOrderView, fulfillmentId: string) => {
+    try {
+      await applyFhbOrderView(accountId, connectionId, view, opts.source, now);
+      applied++;
+    } catch (err) {
+      // The database or the connection to it is down: that is not about this shipment — fail the job (retried).
+      const msg = String((err as Error)?.message ?? err);
+      if (TRANSIENT_DB.test(msg) || TRANSIENT_DB.test(String((err as { code?: unknown }).code ?? "")))
+        throw err;
+      // The same failure on many shipments is a bug of ours, not one bad shipment: fail the job (and so the sync,
+      // which the watchdog then reports) instead of paging once per shipment.
+      if (++failed >= MAX_APPLY_FAILURES) throw err;
+      const pe = err as { code?: unknown; meta?: { modelName?: unknown } };
+      const code = [pe.code, pe.meta?.modelName]
+        .filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_]{1,40}$/.test(x))
+        .join(":");
+      logger.error(
+        { connectionId, fulfillmentId, err: scrubText(String((err as Error)?.message ?? err), 500) },
+        "fhb sync: shipment not applied",
+      );
+      await raiseAlertOnce(accountId, {
+        kind: "fhb_apply_failed",
+        severity: "CRITICAL",
+        isTask: true,
+        title: `FHB: статусът на пратка ${String(view.id).slice(0, 64)} от склада не може да се запише в CRM (${code || "error"}) — останалите се синхронизират; нужна е проверка`,
+        body: scrubText(String((err as Error)?.message ?? err), 2000),
+        entityType: "Fulfillment",
+        entityId: fulfillmentId,
+      });
+    }
+  };
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]!;
     const f = byId.get(ourId(r.externalId));
@@ -403,10 +437,7 @@ export async function upsertFhbOrders(
       f.status !== "CANCELLED"
     ) {
       const v = views[i]!;
-      if (v.id) {
-        await applyFhbOrderView(accountId, connectionId, v as FhbOrderView, opts.source, now);
-        applied++;
-      }
+      if (v.id) await apply(v as FhbOrderView, f.id);
       continue;
     }
     if (!f) continue;
@@ -420,15 +451,20 @@ export async function upsertFhbOrders(
     // Only orders with an id can be CRM shipments (their externalId is the id we sent).
     const view = views[i]!;
     if (!view.id) continue;
-    await applyFhbOrderView(accountId, connectionId, view as FhbOrderView, opts.source, now);
-    applied++;
+    await apply(view as FhbOrderView, f.id);
   }
-  return { applied };
+  return { applied, failed };
 }
+
+/** Errors of the database itself (connection, pool, timeouts), not of one row: those still fail the sync job. */
+const MAX_APPLY_FAILURES = 5;
+const TRANSIENT_DB =
+  /\bP1\d{3}\b|\bP2024\b|\bP2028\b|ECONN|ETIMEDOUT|timed? ?out|connection (?:terminated|closed|refused)|too many (?:clients|connections)|\bP2034\b|\b40001\b|\b40P01\b|deadlock|could not serialize/i;
 
 export async function syncFhbOrders(ctx: SyncContext, hasRunBefore: boolean) {
   const days = hasRunBefore ? WINDOWS.ordersDays : WINDOWS.ordersFirstDays;
   const from = new Date(ctx.now.getTime() - days * DAY).toISOString();
+  let failed = 0;
   const count = await eachPage(
     async (page) => {
       const r = await ctx.client.orderHistory({ from, page });
@@ -436,13 +472,14 @@ export async function syncFhbOrders(ctx: SyncContext, hasRunBefore: boolean) {
     },
     PAGE_SIZE.orders,
     async (items) => {
-      await upsertFhbOrders(ctx, items, { source: "sync.orders" });
+      failed += (await upsertFhbOrders(ctx, items, { source: "sync.orders" })).failed;
     },
   );
-  return { count };
+  return { count, failed };
 }
 
 export async function syncFhbRma(ctx: SyncContext, lastOkAt: Date | null) {
+  let failed = 0;
   const from = isoDate(
     lastOkAt
       ? new Date(lastOkAt.getTime() - WINDOWS.overlapDays * DAY)
@@ -455,17 +492,19 @@ export async function syncFhbRma(ctx: SyncContext, lastOkAt: Date | null) {
     },
     PAGE_SIZE.rma,
     async (items) => {
-      await upsertFhbOrders(ctx, items, { fromRma: true, source: "sync.rma" });
+      failed += (await upsertFhbOrders(ctx, items, { fromRma: true, source: "sync.rma" })).failed;
     },
   );
-  return { count };
+  return { count, failed };
 }
 
 /** GET /order?id= — refresh one order in the mirror (and its CRM shipment). null when FHB does not know it. */
 export async function refreshFhbOrder(ctx: SyncContext, externalId: string) {
   const view = await ctx.client.getOrder(externalId);
   if (!view) return null;
-  await upsertFhbOrders(ctx, [view], { source: "sync.order" });
+  const r = await upsertFhbOrders(ctx, [view], { source: "sync.order" });
+  // An operator asked for this one order: say it did not go through (its task has the details).
+  if (r.failed) throw new Error("apply_failed");
   return view.id;
 }
 
@@ -690,12 +729,38 @@ export async function runFhbSync(
         cursor = r.cursor;
         break;
       }
-      case "orders":
-        ({ count } = await syncFhbOrders(ctx, !!state?.lastOkAt));
+      case "orders": {
+        const r = await syncFhbOrders(ctx, !!state?.lastOkAt);
+        count = r.count;
+        // The orders window does not depend on lastOkAt, so it advances; the screen still shows the failures.
+        if (r.failed) {
+          await db.fhbSyncState.update({
+            where: stateKey,
+            data: {
+              lastOkAt: now,
+              lastError: `apply_failed:${r.failed}`,
+              lastCount: count,
+              cursor: json(cursor),
+            },
+          });
+          return { skipped: false as const, count };
+        }
         break;
-      case "rma":
-        ({ count } = await syncFhbRma(ctx, state?.lastOkAt ?? null));
+      }
+      case "rma": {
+        const r = await syncFhbRma(ctx, state?.lastOkAt ?? null);
+        count = r.count;
+        // rma reads from lastOkAt back: a return not applied must stay in that window until it is, so the sync
+        // does not count as good (the watchdog reports it if it lasts; the shipment has its own task).
+        if (r.failed) {
+          await db.fhbSyncState.update({
+            where: stateKey,
+            data: { lastError: `apply_failed:${r.failed}`, lastCount: count },
+          });
+          return { skipped: false as const, count };
+        }
         break;
+      }
       case "returns":
         ({ count } = await syncFhbReturns(ctx, state?.lastOkAt ?? null));
         break;
@@ -734,11 +799,16 @@ export async function runFhbSync(
         { connectionId, resource: req.resource, err: (err as Error).message },
         "fhb sync: database error",
       );
+    // The Prisma error code and table (e.g. "db_error:P2028:Order") say what failed without internals.
+    const pe = err as { code?: unknown; meta?: { modelName?: unknown } };
+    const dbCode = [pe.code, pe.meta?.modelName]
+      .filter((x): x is string => typeof x === "string" && /^[A-Za-z0-9_]{1,40}$/.test(x))
+      .join(":");
     const message =
       err instanceof FhbError
         ? `${err.code}: ${err.message}`
         : dbError
-          ? "db_error"
+          ? `db_error${dbCode ? `:${dbCode}` : ""}`
           : scrubText((err as Error).message ?? "error");
     await db.fhbSyncState.update({ where: stateKey, data: { lastError: scrubText(message) } });
     logger.warn({ connectionId, resource: req.resource, code: (err as FhbError).code }, "fhb sync failed");

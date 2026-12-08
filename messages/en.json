@@ -224,7 +224,18 @@
     "error": "Error",
     "deadLetters": "Dead letters",
     "empty": "No jobs in the dead-letter queue.",
-    "retry": "Retry"
+    "retry": "Retry",
+    "syncTitle": "Warehouse syncs",
+    "syncOk": "Every sync is fresh. The watchdog checks every 15 minutes and restarts stopped syncs by itself.",
+    "syncHelp": "The watchdog restarts them every 15 minutes; the alert closes itself once they recover.",
+    "notifyTitle": "Phone notifications",
+    "notifyHelp": "Critical alerts are sent right away by the background worker. Set up in Render → worker → Environment: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (email: ALERT_EMAIL_WEBHOOK_URL and ALERT_EMAIL_TO).",
+    "channel": "Channel",
+    "lastSent": "Last sent",
+    "never": "nothing for this group yet — if the test notification does not arrive either, the channel is not set up on the worker",
+    "failing": "The last attempt failed: {error}",
+    "test": "Send a test notification",
+    "testHelp": "The test notification arrives within 10 minutes."
   },
   "invite": {
     "title": "Invitation to {account}",
@@ -4434,6 +4445,17 @@
       "invalid": "Enter a name (at least 2 characters) and pick at least one access.",
       "forbidden": "You may not do this.",
       "revoke": "The key could not be revoked — reload the page and try again."
+    }
+  },
+  "dryRunBacklog": {
+    "text": "{count, plural, one {# order was} other {# orders were}} recorded in dry run and not yet sent to the warehouse.",
+    "button": "Send {count, plural, one {# waiting order} other {# waiting orders}}",
+    "help": "The orders go through the normal fulfilment: checks run again and they are sent under the warehouse's current mode.",
+    "error": {
+      "connection_not_sending": "The warehouse is not in Canary or Live mode.",
+      "empty_selection": "No waiting orders.",
+      "forbidden": "You may not fulfil orders.",
+      "not_found": "The orders are no longer available."
     }
   }
 }

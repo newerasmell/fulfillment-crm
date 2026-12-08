@@ -37,6 +37,9 @@ export interface NotificationProvider {
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
+// "…/bot123:ABC/sendMessage" → "…/bot***/sendMessage"
+export const redactBotToken = (s: string) => s.replace(/\/bot[^/\s]+/g, "/bot***");
+
 const text = (m: AlertMessage) => `[${m.severity}] ${m.title}${m.link ? `\n${m.link}` : ""}`.slice(0, 3500);
 
 export function telegramProvider(env: Env = process.env, fetchImpl: FetchLike = fetch) {
@@ -137,7 +140,8 @@ export async function dispatchNotifications(
         });
         result.sent++;
       } catch (err) {
-        const error = scrubText((err as Error).message).slice(0, 500);
+        // A fetch error may quote the URL, and the Telegram token is in its path.
+        const error = scrubText(redactBotToken((err as Error).message)).slice(0, 500);
         logger.warn({ channel: p.channel, alertId: a.id, err: error }, "alert notification failed");
         await db.alertNotification.update({
           where: { alertId_channel: { alertId: a.id, channel: p.channel } },

@@ -212,6 +212,12 @@ export const QUEUES = {
     options: { retryLimit: 0, policy: "stately", expireInSeconds: 600 },
     cron: "*/2 * * * *",
   },
+  /** Every 15 min: sync watchdog (self-healing layer 1) — stale warehouse syncs, stuck jobs, CRITICAL alert. */
+  opsSyncWatchdog: {
+    name: "ops.syncWatchdog",
+    options: { retryLimit: 0, policy: "stately", expireInSeconds: 600 },
+    cron: "7,22,37,52 * * * *",
+  },
   /** Every 10 min: order-state alerts (blocked / unknown / submit failed / stuck) and email/Telegram notifications. */
   alertsSweep: {
     name: "alerts.sweep",
