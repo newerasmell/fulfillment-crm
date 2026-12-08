@@ -159,7 +159,16 @@ export function openApiDocument(baseUrl: string) {
             sku: { type: "string" },
             barcode: { type: ["string", "null"] },
             name: { type: "string" },
-            brand: { type: ["string", "null"] },
+            brand: {
+              type: ["string", "null"],
+              description:
+                "The product's brand, else its original's (a tester), else the account's brand its name starts with.",
+            },
+            brand_inferred: {
+              type: "boolean",
+              description:
+                "true when `brand` was guessed from the name (not set on the product or its original).",
+            },
             size_ml: { type: ["number", "null"], description: "From the product name (e.g. '100 ml')." },
             type: { type: ["string", "null"], description: "EDP, EDT, PARFUM, EXTRAIT, ELIXIR, EDC …" },
             is_tester: { type: "boolean", description: "Marked a tester, or the name says TESTER / ТЕСТЕР." },

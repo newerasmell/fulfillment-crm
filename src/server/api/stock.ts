@@ -156,6 +156,24 @@ export function restockStatus(p: { archived: boolean; available: number; incomin
 
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
+/**
+ * A product without a brand (bot report 2026-12-08: a tester had none while its sibling had one): the brand of its
+ * original (a tester's parent), else the brand its name starts with, from the brands the account's other products
+ * carry. Whole words (a hyphen or an apostrophe joins a word); case, spacing and Unicode form do not matter; the
+ * longest match wins, ties go to the first in alphabetical order. Else null. Pure.
+ */
+export function brandFromName(name: string, brands: readonly string[]): string | null {
+  const key = (x: string) => x.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  const n = key(name);
+  let best: { brand: string; key: string } | null = null;
+  for (const b of [...brands].sort()) {
+    const k = key(b);
+    if (!k || !n.startsWith(k) || /[\p{L}\p{M}\p{N}'’-]/u.test(n.charAt(k.length))) continue;
+    if (!best || k.length > best.key.length) best = { brand: b.trim(), key: k };
+  }
+  return best?.brand ?? null;
+}
+
 /** The stock answer for some products (any order); unknown ids are simply absent. */
 export async function stockFor(accountId: string, productIds: string[]) {
   if (!productIds.length) return [];
@@ -169,6 +187,7 @@ export async function stockFor(accountId: string, productIds: string[]) {
         sku: true,
         name: true,
         brand: true,
+        parent: { select: { brand: true } },
         type: true,
         isTester: true,
         archived: true,
@@ -203,6 +222,17 @@ export async function stockFor(accountId: string, productIds: string[]) {
       },
     }),
   ]);
+  const brandOf = (p: { brand: string | null; parent: { brand: string | null } | null }) =>
+    p.brand?.trim() || p.parent?.brand?.trim() || null;
+  const brands = products.some((p) => !brandOf(p))
+    ? (
+        await db.product.groupBy({
+          by: ["brand"],
+          where: { brand: { not: null } },
+          orderBy: { brand: "asc" },
+        })
+      ).map((b) => b.brand!)
+    : [];
   return products.map((p) => {
     // One vendor product per warehouse (the first, as the stock board and routing count it).
     const seen = new Set<string>();
@@ -236,6 +266,8 @@ export async function stockFor(accountId: string, productIds: string[]) {
       .map((w) => w.updated_at)
       .filter((d): d is Date => !!d)
       .sort((a, b) => b.getTime() - a.getTime())[0];
+    const own = brandOf(p);
+    const guessed = own ? null : brandFromName(p.name, brands);
     const barcode =
       p.eans[0]?.ean ??
       p.vendorProducts.find((v) => v.vendorEan)?.vendorEan ??
@@ -245,7 +277,9 @@ export async function stockFor(accountId: string, productIds: string[]) {
       sku: p.sku,
       barcode,
       name: p.name,
-      brand: p.brand,
+      brand: own ?? guessed,
+      // Guessed from the name (not the product's own or its original's brand): a client may say so.
+      brand_inferred: !own && guessed !== null,
       ...productFacts(p),
       // The flag, or the name says so ("… 100 ml TESTER"): a tester is never sold as the original.
       is_tester: p.isTester || /(^|[^\p{L}])(tester|тестер)([^\p{L}]|$)/iu.test(p.name),

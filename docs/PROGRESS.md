@@ -816,6 +816,10 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   Decision: the FULFIL and order-change task texts are stored in Bulgarian only (owner's request; the operators read
   Bulgarian) — an exception to the i18n-key rule for UI copy; the other write-back task titles are still English.
   A later case on an open task goes on top of its body (the 2000-character limit cuts the oldest).
+- 2026-12-08 /api/v1/stock `brand` (support-bot report: a tester without a brand while its sibling had one): a
+  product without a brand answers with its original's brand (a tester's parent), else the account's brand its name
+  starts with (longest, whole words; else null), and `brand_inferred: true` for a guess so the bot can say
+  "probably". Read-time only, nothing written to products.
 
 ## Open questions
 See SPEC.md §11.
