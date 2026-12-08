@@ -128,6 +128,32 @@ describe("orders read model", () => {
     });
   });
 
+  it("'Чака таг' leaves out an order followed in 'Липсващи артикули' (its tag was taken away until the stock is back)", async () => {
+    const all = { accountId, companyScope: null, activeCompanyId: null };
+    const status = "AWAITING_TAG" as unknown as "IMPORTED";
+    const plain = await mk(accountId, a, "T-1", status);
+    const missing = await mk(accountId, a, "T-2", status);
+    await accountDb(accountId).orderStockWait.create({
+      data: { accountId, orderId: missing.id, stage: "out_of_stock" },
+    });
+    expect((await listOrders(all, { tab: "awaitingTag" })).rows.map((o) => o.number)).toEqual(["T-1"]);
+    expect((await orderTabCounts(all, {})).awaitingTag).toBe(1);
+    // J / K inside the tab walk the same rows.
+    const n = await orderNeighbours(all, plain.id, { tab: "awaitingTag" });
+    expect([n.newer, n.older]).not.toContain(missing.id);
+    // A search still finds it here ("Липсващи артикули" has no search), marked as followed there.
+    const found = await listOrders(all, { tab: "awaitingTag", q: "T-2" });
+    expect(found.rows.map((o) => [o.number, o.stockWait?.state])).toEqual([["T-2", "OUT_OF_STOCK"]]);
+    expect((await orderTabCounts(all, { q: "T-2" })).awaitingTag).toBe(1);
+    // Neither is work for the other tabs.
+    expect((await listOrders(all, { tab: "all" })).rows.map((o) => o.id)).not.toContain(missing.id);
+    // The order page knows it is followed there (it shows „Липсващи артикули“ instead of "Чака таг").
+    const actor = { userId: "u", accountId, role: "OPERATOR" as const, companyScope: null };
+    expect((await getOrder(actor, missing.id)).stockWait).toEqual({ state: "OUT_OF_STOCK" });
+    expect((await getOrder(actor, plain.id)).stockWait).toBeNull();
+    await accountDb(accountId).order.deleteMany({ where: { id: { in: [plain.id, missing.id] } } });
+  });
+
   it("detail refuses orders of another company or group", async () => {
     const [bOrder] = (await listOrders({ accountId, companyScope: null, activeCompanyId: b }, { tab: "all" }))
       .rows;

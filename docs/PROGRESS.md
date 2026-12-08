@@ -756,6 +756,11 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   browser; „‹ Свий менюто“ at its foot); in the rail each warehouse connection still shows its mode as a coloured
   letter. Decision: the account / line / company switchers are hidden in the rail (expand to switch; the line band
   still shows the line).
+- 2026-12-08 „Чака таг“ vs „Липсващи артикули“ (owner report): a warehouse cancel for „Няма наличност“ takes the
+  store's confirmation tag away on purpose (it comes back from „Липсващи артикули“ when the stock does), so the order
+  is AWAITING_TAG while followed there — and looked stuck in the „Чака таг“ tab. Decision: that tab and its count
+  leave out orders with an OrderStockWait row (a search still finds them there, marked); the order page and the list
+  show a „Липсващи артикули“ chip linking there instead of „Чака таг“. No change to tags or statuses.
 
 ## Open questions
 See SPEC.md §11.

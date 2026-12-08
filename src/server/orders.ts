@@ -7,7 +7,11 @@ import { latestCommentOf } from "@/server/order-comments";
 
 /** Order list tabs (DESIGN.md screen 2). "transit" fills up from phase 2 on. */
 export const ORDER_TABS = {
-  /** "Чака таг": a store that takes only tagged orders (StoreOrderTag) keeps the others here, out of every other tab. */
+  /**
+   * "Чака таг": a store that takes only tagged orders (StoreOrderTag) keeps the others here, out of every other tab.
+   * Not an order followed in „Липсващи артикули“ (its confirmation tag was taken away on purpose until the stock is
+   * back — owner report 2026-12-08: it looked stuck here); see awaitingTagWhere.
+   */
   awaitingTag: ["AWAITING_TAG"],
   /** "Подозрителни": held by the anti-sabotage rule (more units than the line allows), waiting for a person. */
   qtyHold: ["QTY_HOLD"],
@@ -75,17 +79,25 @@ async function openTaskOrderIds(accountId: string) {
   return open.map((a) => a.entityId!).filter(Boolean);
 }
 
+/**
+ * "Чака таг" proper: waiting for the store's tag, not followed in „Липсващи артикули“ (which shows it instead). A
+ * search still finds those here ("Липсващи артикули" has no search), each marked as followed there.
+ */
+const awaitingTagWhere = (q: string | undefined): Prisma.OrderWhereInput =>
+  q?.trim() ? { status: "AWAITING_TAG" } : { status: "AWAITING_TAG", stockWait: null };
+
 /** "Всички" leaves out orders still waiting for their store's tag (owner request 2026-11-09: they are not work yet). */
-async function tabWhere(accountId: string, tab: OrderTab): Promise<Prisma.OrderWhereInput> {
+async function tabWhere(accountId: string, tab: OrderTab, q?: string): Promise<Prisma.OrderWhereInput> {
   if (tab === "issues")
     return { status: { not: "AWAITING_TAG" }, id: { in: await openTaskOrderIds(accountId) } };
+  if (tab === "awaitingTag") return awaitingTagWhere(q);
   const statuses = ORDER_TABS[tab];
   return statuses ? { status: { in: [...statuses] } } : { status: { not: "AWAITING_TAG" } };
 }
 
 export async function listOrders(ctx: Ctx, f: OrderFilters) {
   const db = accountDb(ctx.accountId);
-  const where = { ...baseWhere(ctx, f), ...(await tabWhere(ctx.accountId, f.tab)) };
+  const where = { ...baseWhere(ctx, f), ...(await tabWhere(ctx.accountId, f.tab, f.q)) };
   const page = Math.max(1, f.page ?? 1);
   const [rows, total] = await Promise.all([
     db.order.findMany({
@@ -113,6 +125,7 @@ export async function listOrders(ctx: Ctx, f: OrderFilters) {
           take: 1,
         },
         check: { select: { connectionId: true } },
+        stockWait: { select: { state: true } },
       },
       // Ties by id: the order page's J / K follow exactly this order.
       orderBy: [{ placedAt: "desc" }, { id: "desc" }],
@@ -201,15 +214,19 @@ export async function orderTabCounts(ctx: Ctx, f: Omit<OrderFilters, "tab" | "pa
     _count: { _all: true },
   });
   const byStatus = new Map(grouped.map((g) => [g.status, g._count._all]));
-  const issues = await db.order.count({
-    where: { ...baseWhere(ctx, f), ...(await tabWhere(ctx.accountId, "issues")) },
-  });
+  const [issues, awaitingTag] = await Promise.all([
+    db.order.count({ where: { ...baseWhere(ctx, f), ...(await tabWhere(ctx.accountId, "issues")) } }),
+    db.order.count({ where: { ...baseWhere(ctx, f), ...awaitingTagWhere(f.q) } }),
+  ]);
   const sum = (s: readonly CrmOrderStatus[] | null) =>
     s
       ? s.reduce((n, st) => n + (byStatus.get(st) ?? 0), 0)
       : [...byStatus.entries()].reduce((a, [st, n]) => (st === "AWAITING_TAG" ? a : a + n), 0);
   return Object.fromEntries(
-    Object.entries(ORDER_TABS).map(([k, v]) => [k, k === "issues" ? issues : sum(v)]),
+    Object.entries(ORDER_TABS).map(([k, v]) => [
+      k,
+      k === "issues" ? issues : k === "awaitingTag" ? awaitingTag : sum(v),
+    ]),
   ) as Record<OrderTab, number>;
 }
 
@@ -229,6 +246,8 @@ export async function getOrder(actor: Actor & { companyScope: CompanyScope }, id
       },
       codOverride: { select: { note: true, createdAt: true, previous: true } },
       phoneWaiver: { select: { sentPhone: true, reason: true, createdById: true, createdAt: true } },
+      // Followed in „Липсващи артикули“: the page shows that instead of "Чака таг".
+      stockWait: { select: { state: true } },
     },
   });
   if (!order || (actor.companyScope && !actor.companyScope.includes(order.companyId ?? ""))) {
@@ -371,7 +390,7 @@ export async function orderNeighbours(
   });
   if (!cur) return { newer: null, older: null };
   const base: Prisma.OrderWhereInput = list
-    ? { ...baseWhere(ctx, list), ...(await tabWhere(ctx.accountId, list.tab)) }
+    ? { ...baseWhere(ctx, list), ...(await tabWhere(ctx.accountId, list.tab, list.q)) }
     : { ...companyFilter(ctx), status: { notIn: ["CANCELLED", "FULFILLED_EXTERNALLY", "AWAITING_TAG"] } };
   const [newer, older] = await Promise.all([
     db.order.findFirst({
