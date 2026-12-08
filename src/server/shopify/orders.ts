@@ -12,6 +12,7 @@ import {
   type ShopifyOrder,
 } from "@/integrations/shopify/orders";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
+import { stopShopifyCancelledShipments } from "@/server/outbox/outbox";
 import { logger } from "@/lib/logger";
 import { jsonEqual } from "@/lib/json-equal";
 import {
@@ -178,7 +179,7 @@ export async function importShopifyOrder(
   opts: { force?: boolean } = {},
 ): Promise<ImportResult> {
   const updatedAt = new Date(o.updatedAt);
-  return withAccountTransaction(
+  const result = await withAccountTransaction(
     accountId,
     async (tx, { lockKey, lockKeyShared }) => {
       // A store edit / delete (store-lifecycle.ts) takes this key exclusively: it waits for imports in flight and
@@ -566,6 +567,17 @@ export async function importShopifyOrder(
     },
     IMPORT_TX,
   );
+  // Cancelled in Shopify: a shipment still waiting in the CRM (a DRY_RUN backlog, a refused / failed create-order)
+  // stops now rather than holding stock until someone presses „Изпрати“. One that may be at the warehouse is left alone.
+  // The import itself is saved: a failure here never fails it (the sender refuses the create-order anyway).
+  if (o.cancelledAt && result.outcome !== "stale")
+    await stopShopifyCancelledShipments(accountId, result.orderId).catch((err: unknown) =>
+      logger.warn(
+        { orderId: result.orderId, err: (err as Error).message },
+        "stop after Shopify cancel failed",
+      ),
+    );
+  return result;
 }
 
 /** Waiting for another import of the same order plus many line upserts can exceed Prisma's 5 s default. */

@@ -5,6 +5,7 @@ import { DomainError } from "@/server/accounts";
 import { recordAudit } from "@/server/audit";
 import { assertCan } from "@/server/auth/rbac";
 import { validateOrder, type Finding } from "@/server/checks";
+import { stopShopifyCancelledShipments } from "@/server/outbox/outbox";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
 import { queueEuOrder } from "@/server/eushipments/write";
 import { FhbPreflightError, submitFhbOrder } from "@/server/fhb/orders";
@@ -111,6 +112,7 @@ export async function fulfillOrder(
       id: true,
       status: true,
       companyId: true,
+      cancelledAt: true,
       check: {
         select: { connectionId: true, findings: true, hardCount: true, normalised: true, routing: true },
       },
@@ -120,6 +122,12 @@ export async function fulfillOrder(
   if (!order || (actor.companyScope && !actor.companyScope.includes(order.companyId ?? "")))
     return result("FAILED", "not_found");
   if (!FULFILLABLE.has(order.status)) return result("SKIPPED", `status_${order.status.toLowerCase()}`);
+  // Cancelled in Shopify after approval: never sent (the outbox sender refuses it too, for one queued before).
+  if (order.cancelledAt) {
+    // A shipment still waiting in the CRM (DRY_RUN backlog, refused / failed create) stops here too.
+    await stopShopifyCancelledShipments(actor.accountId, order.id);
+    return result("BLOCKED", "shopify_cancelled");
+  }
   // Label-only manual shipments (Joy label / AWB / pre-AWB) are never a warehouse order.
   if (await isLabelOnly(db, order.id)) return result("BLOCKED", "label_only_order");
 

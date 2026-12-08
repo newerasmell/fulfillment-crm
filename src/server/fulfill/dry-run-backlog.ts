@@ -17,6 +17,8 @@ const SENDING_MODES = new Set(["CANARY", "LIVE"]);
 function backlogWhere(actor: ScopedActor, connectionId: string) {
   return {
     status: "QUEUED" as const,
+    // Cancelled in Shopify: never part of „Изпрати N чакащи“.
+    cancelledAt: null,
     ...(actor.companyScope ? { companyId: { in: actor.companyScope } } : {}),
     fulfillments: {
       some: {

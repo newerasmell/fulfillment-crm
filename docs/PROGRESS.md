@@ -820,6 +820,17 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   product without a brand answers with its original's brand (a tester's parent), else the account's brand its name
   starts with (longest, whole words; else null), and `brand_inferred: true` for a guess so the bot can say
   "probably". Read-time only, nothing written to products.
+- 2026-12-08 Shopify cancel vs the warehouse (support-bot question about urgent cancels): an order cancelled in
+  Shopify after approval stayed approved and could still be sent. Now `fulfillOrder` refuses it
+  (`shopify_cancelled`) and the outbox refuses a create-order for it at send time (also one queued before the
+  cancel), with one task „Не е изпратена към склада: … е анулирана в Shopify“. GET /api/v1/orders/{number} adds
+  `cancel` (`possible`, `needs_warehouse_cancel`, `reason`) and `shipments[].warehouse_cancellable` (the same rule
+  as „Откажи в склада“), so the bot promises no cancel a warehouse cannot do. A shipment still waiting in the CRM
+  (DRY_RUN backlog, refused / failed create-order) stops as soon as the import sees the cancel (or at „Изпрати“);
+  one whose create-order may be at the warehouse (sending / sent / unknown) is left alone and answers `being_sent` /
+  `unknown`, never „Shopify is enough“. Also `cancel.cancelled_in_shopify` and, approved by the owner via the bot,
+  `shipments[].warehouse_status_raw` / `warehouse_status_at` (the warehouse's own status, courier and write-back
+  events skipped). Decision: the API stays read-only; a bot write endpoint is for later, if the owner decides.
 
 ## Open questions
 See SPEC.md §11.

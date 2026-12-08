@@ -299,6 +299,56 @@ export function openApiDocument(baseUrl: string) {
                   tracking_numbers: { type: "array", items: { type: "string" } },
                   shipped_at: { type: ["string", "null"], format: "date-time" },
                   delivered_at: { type: ["string", "null"], format: "date-time" },
+                  warehouse_status_raw: {
+                    type: ["string", "null"],
+                    description:
+                      "The warehouse's own status, as it reports it (FHB e.g. 'pending', euShipments e.g. 'Awaiting pickup'); " +
+                      "null before the warehouse has reported one. Shopify parcels: null.",
+                  },
+                  warehouse_status_at: {
+                    type: ["string", "null"],
+                    format: "date-time",
+                    description:
+                      "Since when the parcel has had that status (its first report of it); null when not known.",
+                  },
+                  warehouse_cancellable: {
+                    type: "boolean",
+                    description:
+                      "The parcel can still be stopped: queued in the CRM and its create-order never sent, or at the " +
+                      "warehouse while it allows a cancel (FHB 'pending'; euShipments before pickup).",
+                  },
+                },
+              },
+            },
+            cancel: {
+              type: "object",
+              description:
+                "Can the order still be stopped before it leaves? Read-only — the API never cancels. not_sent_yet: " +
+                "cancelling in Shopify is enough (once the CRM has seen the cancel — cancelled_in_shopify — it never " +
+                "sends the order; read the order again after cancelling to confirm). at_warehouse_cancellable: cancel in " +
+                "Shopify AND a person cancels it at the warehouse. possible false: being_sent (ask again in a minute), " +
+                "unknown (the send result is not known yet — a person checks), warehouse_processing (picked, packed, " +
+                "held or a status the CRM does not know), shipped, already_cancelled — the customer refuses the parcel instead.",
+              required: ["possible", "needs_warehouse_cancel", "cancelled_in_shopify", "reason"],
+              properties: {
+                possible: { type: "boolean" },
+                needs_warehouse_cancel: { type: "boolean" },
+                cancelled_in_shopify: {
+                  type: "boolean",
+                  description:
+                    "The CRM has seen the order cancelled in Shopify (usually within a minute of it).",
+                },
+                reason: {
+                  type: "string",
+                  enum: [
+                    "not_sent_yet",
+                    "at_warehouse_cancellable",
+                    "being_sent",
+                    "unknown",
+                    "warehouse_processing",
+                    "shipped",
+                    "already_cancelled",
+                  ],
                 },
               },
             },
