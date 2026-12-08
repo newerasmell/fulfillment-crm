@@ -15,7 +15,7 @@ import {
 } from "./keys";
 import { allocationOf, publicOrderStatus } from "./orders";
 import { resetFailedAuth } from "./http";
-import { productFacts, restockStatus } from "./stock";
+import { brandFromName, productFacts, restockStatus } from "./stock";
 
 // Synthetic data only. The read-only API for the support bot (owner request 2026-12-01).
 const BASE = "https://crm.example/api/v1";
@@ -69,6 +69,25 @@ describe("read-only API: pure parts", () => {
     expect(publicOrderStatus("BLOCKED", true)).toBe("awaiting_stock");
     expect(publicOrderStatus("QTY_HOLD", false)).toBe("on_hold");
     expect(publicOrderStatus("SUBMIT_FAILED", false)).toBe("on_hold");
+  });
+});
+
+describe("brandFromName (pure)", () => {
+  it("the longest brand the name starts with, whole words only; case, spacing and Unicode form do not matter", () => {
+    const brands = ["Brand A", "Brand A Prive", "Other", "", "  ", "Марка"];
+    expect(brandFromName("Brand A Prive Noir EDT 90 ml", brands)).toBe("Brand A Prive");
+    expect(brandFromName("brand  a Noir EDT", brands)).toBe("Brand A");
+    expect(brandFromName("Brand Ab Noir", brands)).toBeNull();
+    expect(brandFromName("Brand A-Noir", brands)).toBeNull();
+    expect(brandFromName("Brand A's Noir", brands)).toBeNull();
+    expect(brandFromName("Noir by Other", brands)).toBeNull();
+    expect(brandFromName("МАРКА Нощ EDP", brands)).toBe("Марка");
+    expect(brandFromName("Cafe\u0301 Noir", ["Café"])).toBe("Café");
+    expect(brandFromName("Anything", [])).toBeNull();
+    // Case variants of one brand: always the same answer.
+    expect(brandFromName("BRAND X Noir", ["brand x", "BRAND X"])).toBe(
+      brandFromName("BRAND X Noir", ["BRAND X", "brand x"]),
+    );
   });
 });
 
@@ -197,6 +216,49 @@ describe("read-only API (DB)", () => {
     const nf = await stockGET(get(`/stock?sku=SYN-NOPE-${stamp}`, key));
     expect(nf.status).toBe(404);
     expect(await nf.json()).toMatchObject({ error: "not_found" });
+  });
+
+  it("a product without a brand: its original's brand, else the account's brand its name starts with (marked inferred)", async () => {
+    const answer = async (s: string) => {
+      const res = await stockGET(get(`/stock?sku=${encodeURIComponent(s)}`, key));
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { items: Record<string, unknown>[] }).items[0];
+    };
+    // A brand known only in another account is never used.
+    const other = await euTestGroup("api-other");
+    await other.db.product.create({
+      data: {
+        accountId: other.accountId,
+        sku: `${sku}-O`,
+        name: "Foreign Label Nocturne",
+        brand: "Foreign Label",
+      },
+    });
+    const names = {
+      [`${sku}-T`]: "Synthetic Brand Nocturne EDT 50 ml TESTER",
+      [`${sku}-N`]: "Unbranded Nocturne EDT 50 ml",
+      [`${sku}-F`]: "Foreign Label Nocturne EDT 50 ml",
+    };
+    for (const [s, name] of Object.entries(names))
+      await g.db.product.create({
+        data: { accountId: g.accountId, sku: s, name, isTester: s.endsWith("-T") },
+      });
+    expect(await answer(`${sku}-T`)).toMatchObject({ brand: "Synthetic Brand", brand_inferred: true });
+    expect(await answer(`${sku}-N`)).toMatchObject({ brand: null, brand_inferred: false });
+    expect(await answer(`${sku}-F`)).toMatchObject({ brand: null, brand_inferred: false });
+    expect(await answer(sku)).toMatchObject({ brand: "Synthetic Brand", brand_inferred: false });
+    // A tester linked to its original takes the original's brand, not a guess.
+    const original = await g.db.product.findFirstOrThrow({ where: { sku } });
+    await g.db.product.create({
+      data: {
+        accountId: g.accountId,
+        sku: `${sku}-P`,
+        name: "Nocturne Tester 50 ml",
+        isTester: true,
+        parentProductId: original.id,
+      },
+    });
+    expect(await answer(`${sku}-P`)).toMatchObject({ brand: "Synthetic Brand", brand_inferred: false });
   });
 
   it("stock by our SKU, the Shopify SKU (store prefix), the barcode and the name — the CRM's own numbers", async () => {

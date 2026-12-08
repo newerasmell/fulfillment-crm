@@ -37,7 +37,8 @@ Each item:
 | field | meaning |
 | --- | --- |
 | `sku`, `barcode`, `name` | the CRM product |
-| `brand` | the product's brand; filled from the Shopify product's Vendor on the product sync — only an empty brand, never the shop's own name, only from a confirmed / exact-SKU link |
+| `brand` | the product's brand; filled from the Shopify product's Vendor on the product sync — only an empty brand, never the shop's own name, only from a confirmed / exact-SKU link; a product without one answers with its original's brand (a tester), else the account's brand its name starts with |
+| `brand_inferred` | `true` when `brand` was guessed from the name — say "probably" to a customer |
 | `is_tester` | the product is marked a tester, or its name says "TESTER" / "ТЕСТЕР" |
 | `size_ml`, `type` | from the product (type field, else the name: EDP / EDT / PARFUM / EXTRAIT / ELIXIR / EDC; size from "100 ml") — `null` when not stated |
 | `on_hand` | physically at the warehouses (their last report) |
