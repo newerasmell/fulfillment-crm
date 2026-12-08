@@ -8,7 +8,14 @@ import { WEBHOOK_TOPICS, verifyWebhookHmac, webhookTarget } from "@/integrations
 import { bootstrapOwner } from "@/server/auth/users";
 import { accountDb, systemDb } from "@/server/db/client";
 import { createStore, type ScopedActor } from "@/server/stores";
-import { backfillWindows, importShopifyOrder, isCod, refreshShopifyOrder, syncStoreOrders } from "./orders";
+import {
+  backfillWindows,
+  describeShopifyChange,
+  importShopifyOrder,
+  isCod,
+  refreshShopifyOrder,
+  syncStoreOrders,
+} from "./orders";
 import {
   createProductFromVariant,
   linkVariant,
@@ -437,6 +444,191 @@ describe("Shopify import (DB)", () => {
     });
     expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe("APPROVED");
     expect(await tasks()).toEqual(["shopify_cancelled_after_approval", "shopify_changed_after_approval"]);
+  });
+
+  it("changed in Shopify after a warehouse accepted it: CRITICAL, in Bulgarian, saying what changed", async () => {
+    const s = await store();
+    const db = accountDb(accountId);
+    const o = order({ id: "gid://shopify/Order/2052", name: "#2052" });
+    const { orderId } = await importShopifyOrder(accountId, s, o);
+    await db.order.update({ where: { id: orderId }, data: { status: "ACCEPTED" } });
+    const company = await systemDb().company.findFirstOrThrow({ where: { accountId } });
+    const conn = await db.fulfillmentConnection.create({
+      data: { accountId, companyId: company.id, type: "EUSHIPMENTS", name: "Склад Т" },
+    });
+    await db.fulfillment.create({
+      data: { accountId, orderId, connectionId: conn.id, externalId: "X-2052", status: "ACCEPTED" },
+    });
+    // The line is removed in Shopify (a person thought it was out of stock) and the total drops.
+    await importShopifyOrder(accountId, s, {
+      ...o,
+      updatedAt: "2026-11-01T11:00:00Z",
+      totalPriceSet: money("5.00"),
+      lineItems: { nodes: o.lineItems.nodes.map((l) => ({ ...l, currentQuantity: 0 })) },
+    });
+    const [task] = await db.alert.findMany({ where: { entityId: orderId } });
+    expect(task).toMatchObject({
+      kind: "shopify_changed_after_approval",
+      severity: "CRITICAL",
+      isTask: true,
+    });
+    expect(task!.title).toBe(
+      "Поръчка #2052: променена в Shopify, след като складът Склад Т я прие — пратката НЕ се променя. " +
+        "Отменете в склада или се свържете с клиента",
+    );
+    expect(task!.body).toContain("Промени в Shopify: махнат „Sample Perfume 50ml“; сума 45.00 → 5.00.");
+    // A later change is added to the open task, not lost.
+    await importShopifyOrder(accountId, s, {
+      ...o,
+      updatedAt: "2026-11-01T12:00:00Z",
+      totalPriceSet: money("5.00"),
+      phone: "+359222222222",
+      lineItems: { nodes: o.lineItems.nodes.map((l) => ({ ...l, currentQuantity: 0 })) },
+    });
+    const tasks = await db.alert.findMany({ where: { entityId: orderId } });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]!.body).toContain("Промени в Shopify: телефон.");
+    // The same version again: nothing added.
+    const body = tasks[0]!.body;
+    await importShopifyOrder(
+      accountId,
+      s,
+      {
+        ...o,
+        updatedAt: "2026-11-01T12:00:00Z",
+        totalPriceSet: money("5.00"),
+        phone: "+359222222222",
+        lineItems: { nodes: o.lineItems.nodes.map((l) => ({ ...l, currentQuantity: 0 })) },
+      },
+      { force: true },
+    );
+    expect((await db.alert.findFirstOrThrow({ where: { entityId: orderId } })).body).toBe(body);
+    // A full body: the newest change stays on top.
+    await db.alert.update({ where: { id: tasks[0]!.id }, data: { body: "x".repeat(2000) } });
+    await importShopifyOrder(accountId, s, {
+      ...o,
+      updatedAt: "2026-11-01T13:00:00Z",
+      totalPriceSet: money("5.00"),
+      phone: "+359444444444",
+      lineItems: { nodes: o.lineItems.nodes.map((l) => ({ ...l, currentQuantity: 0 })) },
+    });
+    const full = (await db.alert.findFirstOrThrow({ where: { entityId: orderId } })).body!;
+    expect(full).toHaveLength(2000);
+    expect(full).toMatch(/^2026-11-01T13:00:00Z: Промени в Shopify: телефон\./);
+  });
+
+  it("an open WARNING task becomes CRITICAL once a warehouse has the order; a refund after delivery stays WARNING", async () => {
+    const s = await store();
+    const db = accountDb(accountId);
+    const company = await systemDb().company.findFirstOrThrow({ where: { accountId } });
+    const conn = await db.fulfillmentConnection.create({
+      data: { accountId, companyId: company.id, type: "EUSHIPMENTS", name: "Склад У" },
+    });
+    const o = order({ id: "gid://shopify/Order/2054", name: "#2054" });
+    const { orderId } = await importShopifyOrder(accountId, s, o);
+    await db.order.update({ where: { id: orderId }, data: { status: "APPROVED" } });
+    await importShopifyOrder(accountId, s, {
+      ...o,
+      updatedAt: "2026-11-01T11:00:00Z",
+      phone: "+359333333333",
+    });
+    const task = () => db.alert.findFirstOrThrow({ where: { entityId: orderId } });
+    expect((await task()).severity).toBe("WARNING");
+    await db.fulfillment.create({
+      data: { accountId, orderId, connectionId: conn.id, externalId: "X-2054", status: "QUEUED" },
+    });
+    await importShopifyOrder(accountId, s, {
+      ...o,
+      updatedAt: "2026-11-01T12:00:00Z",
+      phone: "+359333333333",
+      totalPriceSet: money("40.00"),
+    });
+    expect(await task()).toMatchObject({ severity: "CRITICAL" });
+    expect((await task()).title).toContain("докато се изпраща към склада Склад У");
+
+    const d = order({ id: "gid://shopify/Order/2055", name: "#2055" });
+    const delivered = (await importShopifyOrder(accountId, s, d)).orderId;
+    await db.order.update({ where: { id: delivered }, data: { status: "DELIVERED" } });
+    await db.fulfillment.create({
+      data: {
+        accountId,
+        orderId: delivered,
+        connectionId: conn.id,
+        externalId: "X-2055",
+        status: "DELIVERED",
+      },
+    });
+    await importShopifyOrder(accountId, s, {
+      ...d,
+      updatedAt: "2026-11-01T11:00:00Z",
+      totalPriceSet: money("20.00"),
+    });
+    expect(await db.alert.findFirstOrThrow({ where: { entityId: delivered } })).toMatchObject({
+      severity: "WARNING",
+    });
+  });
+
+  it("a payment-only change while the parcel is at the warehouse: CRITICAL only when it collects COD", async () => {
+    const s = await store();
+    const db = accountDb(accountId);
+    const company = await systemDb().company.findFirstOrThrow({ where: { accountId } });
+    const conn = await db.fulfillmentConnection.create({
+      data: { accountId, companyId: company.id, type: "EUSHIPMENTS", name: "Склад Ф" },
+    });
+    const atWarehouse = async (o: ReturnType<typeof order>, status: "ON_HOLD" | "ACCEPTED") => {
+      const { orderId } = await importShopifyOrder(accountId, s, o);
+      await db.order.update({ where: { id: orderId }, data: { status: "ACCEPTED" } });
+      await db.fulfillment.create({
+        data: { accountId, orderId, connectionId: conn.id, externalId: `X-${o.name}`, status },
+      });
+      return orderId;
+    };
+    // Paid by card, captured later: no reason to stop a correct parcel.
+    const card = order({
+      id: "gid://shopify/Order/2056",
+      name: "#2056",
+      paymentGatewayNames: ["shopify_payments"],
+    });
+    const cardId = await atWarehouse(card, "ACCEPTED");
+    await importShopifyOrder(accountId, s, {
+      ...card,
+      updatedAt: "2026-11-01T11:00:00Z",
+      totalOutstandingSet: money("0.00"),
+    });
+    expect(await db.alert.findFirstOrThrow({ where: { entityId: cardId } })).toMatchObject({
+      severity: "WARNING",
+    });
+    // COD marked paid in Shopify while the parcel (ON_HOLD at the warehouse) still collects: the customer would pay twice.
+    const cod = order({ id: "gid://shopify/Order/2057", name: "#2057" });
+    const codId = await atWarehouse(cod, "ON_HOLD");
+    await importShopifyOrder(accountId, s, {
+      ...cod,
+      updatedAt: "2026-11-01T11:00:00Z",
+      totalOutstandingSet: money("0.00"),
+    });
+    const task = await db.alert.findFirstOrThrow({ where: { entityId: codId } });
+    expect(task.severity).toBe("CRITICAL");
+    expect(task.body).toContain("Промени в Shopify: платена в Shopify (остатък 45.00 → 0).");
+  });
+
+  it("describeShopifyChange: by variant (removed and added again is no change), total, address, contact", () => {
+    const o = order({ id: "gid://shopify/Order/2053", name: "#2053" });
+    const line = o.lineItems.nodes[0]!;
+    const readded = {
+      ...o,
+      lineItems: {
+        nodes: [
+          { ...line, currentQuantity: 0 },
+          { ...line, id: "gid://shopify/LineItem/99" },
+        ],
+      },
+    };
+    expect(describeShopifyChange(o, readded)).toEqual([]);
+    expect(
+      describeShopifyChange(o, { ...o, lineItems: { nodes: [{ ...line, currentQuantity: 1 }] } }),
+    ).toEqual(["„Sample Perfume 50ml“: 2 → 1 бр."]);
+    expect(describeShopifyChange(o, { ...o, phone: "+359000000000" })).toEqual(["телефон"]);
+    expect(describeShopifyChange(null, o)).toEqual([]);
   });
 
   it("an order the warehouse reported BLOCKED keeps its COD, recipient and lines", async () => {

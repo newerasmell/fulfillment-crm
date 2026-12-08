@@ -1,4 +1,10 @@
 import { localCurrencyFor } from "@/server/countries/currency";
+import {
+  lineNames,
+  linesNotStockedAt,
+  oneLocationStocksAll,
+  storeLocationFor,
+} from "@/server/stock/location-stock";
 import type { Prisma } from "@/generated/prisma/client";
 import { PRE_APPROVAL } from "@/server/shopify/statuses";
 import { shopifyPaymentOf } from "@/server/shopify/payment-facts";
@@ -74,6 +80,60 @@ function vendorArgs(connection: { id: string }, routing: RoutingDecision) {
       ...(serviceName ? { serviceName } : {}),
     },
   };
+}
+
+/**
+ * Lines Shopify does not stock at the shipping warehouse's location (owner report 2026-12-08): the warehouse ships
+ * them, but Shopify then refuses to mark the order fulfilled ("All line items must be stocked at the same
+ * location"), and the refusal was read as "out of stock". Seen before sending (soft): activate them there first.
+ * Only for a Shopify order of a store that writes back, a warehouse mapped to a Shopify location, and lines whose
+ * levels the CRM has read (see linesNotStockedAt).
+ */
+async function shopifyLocationFindings(
+  db: ReturnType<typeof accountDb>,
+  accountId: string,
+  order: {
+    source: string;
+    storeId: string | null;
+    lines: { variantLinkId: string | null; title: string; sku: string | null }[];
+  },
+  connection: { id: string } | null,
+): Promise<Finding[]> {
+  if (order.source !== "SHOPIFY" || !order.storeId || !connection) return [];
+  const store = await db.store.findFirst({
+    where: { id: order.storeId },
+    select: { name: true, writeBackMode: true },
+  });
+  if (!store || store.writeBackMode === "READ_ONLY") return [];
+  const location = await storeLocationFor(db, accountId, order.storeId, connection.id);
+  if (!location) return [];
+  const missing = await linesNotStockedAt(
+    db,
+    accountId,
+    order.storeId,
+    location.shopifyLocationGid,
+    order.lines,
+  );
+  // Shopify refuses only a split order (a line moved to this location); one location with everything is fine.
+  if (!missing.length || (await oneLocationStocksAll(db, accountId, order.storeId, order.lines))) return [];
+  const names = lineNames(missing);
+  return [
+    {
+      code: "stock.shopify_location_not_stocked",
+      severity: "soft",
+      source: "stock",
+      field: "lines",
+      message_bg:
+        `${names} не ${missing.length === 1 ? "е заведен" : "са заведени"} в Shopify локацията „${location.name}“ на ` +
+        `избрания склад. Складът ще изпрати, но Shopify няма да приеме поръчката като изпълнена. Преди изпращане: ` +
+        `Магазини → ${store.name} → „Наличности към Shopify“ → „Активирай продуктите в тази локация“.`,
+      message_en:
+        `${missing.map((l) => `"${l.title}"`).join(", ")} ${missing.length === 1 ? "is" : "are"} not stocked at the ` +
+        `Shopify location "${location.name}" of the chosen warehouse. The warehouse will ship, but Shopify will not ` +
+        `take the order as fulfilled. Before sending: Stores → ${store.name} → "Stock to Shopify" → "Activate the ` +
+        `products at this location".`,
+    },
+  ];
 }
 
 /**
@@ -370,6 +430,7 @@ export async function validateOrder(
     ...level.findings,
     ...vendor,
     ...choiceFindings,
+    ...(await shopifyLocationFindings(db, accountId, order, connection)),
     ...(await goneShipmentFindings(accountId, order.id)),
   ]);
   const result: OrderCheckResult = {

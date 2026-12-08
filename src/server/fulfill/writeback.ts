@@ -29,20 +29,25 @@ import {
   WRITE_BACK_STATE_QUERY,
   WriteBackReadSchema,
   WriteBackStateSchema,
+  type LocationMove,
   type ShopifyEventStatus,
   type WriteBackRead,
   type WriteBackState,
 } from "@/integrations/shopify/fulfillments";
 import { logger } from "@/lib/logger";
 import { scrubText } from "@/lib/scrub";
+import { DomainError } from "@/server/accounts";
 import { recordAudit } from "@/server/audit";
-import { accountDb, systemDb, withSystemTransaction } from "@/server/db/client";
+import { assertCan } from "@/server/auth/rbac";
+import type { ScopedActor } from "@/server/stores";
+import { accountDb, systemDb, withAccountTransaction, withSystemTransaction } from "@/server/db/client";
 import { globalOutboxPaused } from "@/server/outbox/outbox";
 import { applyNoCarrierRule, shopifyCompanyFor } from "@/server/shopify/carrier-company";
 import { trackingUrlFor } from "@/server/shopify/tracking-links";
 import { settleOrderTasksNow } from "@/server/order-tasks";
 import { crmCancelLeft } from "@/server/override/cancel-effects";
 import { shopifyClientForStore } from "@/server/shopify/store-client";
+import { lineNames, linesNotStockedAt } from "@/server/stock/location-stock";
 
 /**
  * Shopify write-back (P4-07, lifecycle owner request 2026-11-03; SPEC §4, INTEGRATION_NOTES §6). Per shipment, in
@@ -252,9 +257,20 @@ async function openTask(
   const db = systemDb();
   const open = await db.alert.findFirst({
     where: { accountId, kind, entityType: "Order", entityId: orderId, status: { not: "RESOLVED" } },
-    select: { id: true },
+    select: { id: true, title: true, body: true },
   });
-  if (open) return;
+  if (open) {
+    // One open task per order and kind: a new, different case goes on top of it, whole (the oldest text is what the
+    // 2000-character limit cuts), never lost behind an older text; the same case again changes nothing.
+    const text = `${title}\n\n${body}`;
+    const old = open.body ?? "";
+    if (open.title !== title && !old.includes(text))
+      await db.alert.update({
+        where: { id: open.id },
+        data: { body: `${text}${old ? `\n\n${old}` : ""}`.slice(0, 2000) },
+      });
+    return;
+  }
   await db.alert.create({
     data: {
       accountId,
@@ -788,13 +804,11 @@ async function run(claim: Extract<Claim, { kind: "go" }>, clients: StoreClientFa
     claim.attempts >= WRITE_BACK_MAX_ATTEMPTS
       ? finalize({ lastError: `max attempts: ${detail}` }, "FAILED").then(async (s) => {
           if (s === "FAILED") {
-            await openTask(
-              row.accountId,
-              row.orderId,
-              "shopify_writeback_failed",
-              `${what} could not be written`,
-              detail,
-            );
+            const text =
+              row.kind === "FULFIL"
+                ? await fulfilTaskText(row, detail)
+                : { title: `${what} could not be written`, body: detail };
+            await openTask(row.accountId, row.orderId, "shopify_writeback_failed", text.title, text.body);
             await event(row, "failed", { lastError: `max attempts: ${detail}` });
           }
           return s;
@@ -804,16 +818,14 @@ async function run(claim: Extract<Claim, { kind: "go" }>, clients: StoreClientFa
           "PENDING",
         );
   let sentRequest: Prisma.InputJsonValue | null = null;
-  const failVisibly = async (reason: string, response?: unknown) => {
+  const failVisibly = async (reason: string, response?: unknown, explain?: FailExplain) => {
     const status = await finalize({ lastError: reason, lastResponse: json(response) }, "FAILED");
     if (status === "FAILED") {
-      await openTask(
-        row.accountId,
-        row.orderId,
-        "shopify_writeback_failed",
-        `${what} needs an operator`,
-        reason,
-      );
+      const text =
+        row.kind === "FULFIL"
+          ? await fulfilTaskText(row, reason, explain)
+          : { title: `${what} needs an operator`, body: reason };
+      await openTask(row.accountId, row.orderId, "shopify_writeback_failed", text.title, text.body);
       await event(row, "failed", { lastError: reason, request: sentRequest, response: response ?? null });
     }
     return status;
@@ -955,6 +967,94 @@ class ConfirmFailure extends Error {
   }
 }
 
+/** What an operator reads on a failed fulfilment task (Bulgarian, owner report 2026-12-08). */
+interface FailExplain {
+  /** Short, for the title: "2 артикула не са заведени в Shopify локацията на склада X". */
+  headline: string;
+  cause: string;
+  todo: string;
+}
+
+/**
+ * The task of a FULFIL row Shopify would not take. The warehouse has the parcel whatever Shopify says: the task says
+ * so first (owner report 2026-12-08: a person read Shopify's "must be stocked at the same location" as "out of
+ * stock" and removed a line from the Shopify order of a parcel already packed), then why and what to do.
+ */
+async function fulfilTaskText(row: ClaimRow, reason: string, explain?: FailExplain) {
+  const order = await systemDb().order.findFirst({
+    where: { id: row.orderId, accountId: row.accountId },
+    select: { number: true },
+  });
+  const n = order?.number ?? "?";
+  const title = `Поръчка ${n}: Shopify не я записа като изпълнена — ${explain?.headline ?? "вижте причината"}`;
+  const body = [
+    "Складът е приел пратката и тя тръгва както е. НЕ променяйте поръчката в Shopify (артикули, количества, сума) — " +
+      "това не променя пратката, а само разминава Shopify със склада.",
+    `Причина: ${explain?.cause ?? reason}`,
+    `Какво да направите: ${
+      explain?.todo ??
+      (reason.startsWith("shopify_fulfillment_")
+        ? "изпълнението в Shopify е неуспешно, отказано или липсва там — повторен опит не помага. Проверете " +
+          "поръчката в Shopify, маркирайте я ръчно и приключете задачата."
+        : "оправете причината и натиснете „Опитай пак“ в раздела „Shopify: изпълнение, проследяване, статуси“ на " +
+          "поръчката — или маркирайте поръчката ръчно в Shopify и приключете задачата.")
+    }`,
+    `Shopify: ${reason}`,
+  ].join("\n\n");
+  return { title: title.slice(0, 300), body };
+}
+
+/** A move refused because the warehouse's Shopify location does not stock some lines: which, where, what to do. */
+async function notStockedExplain(
+  row: ClaimRow,
+  read: WriteBackRead,
+  moves: LocationMove[],
+  targetLocation: string,
+): Promise<FailExplain> {
+  const db = systemDb();
+  const moving = new Set(moves.flatMap((m) => m.items.map((i) => i.id)));
+  const lineGids = (read.order?.fulfillmentOrders.nodes ?? []).flatMap((fo) =>
+    fo.lineItems.nodes.filter((li) => moving.has(li.id)).map((li) => li.lineItem.id),
+  );
+  const [lines, location, shipment, store] = await Promise.all([
+    db.orderLine.findMany({
+      where: { accountId: row.accountId, orderId: row.orderId, shopifyLineGid: { in: lineGids } },
+      select: { variantLinkId: true, title: true, sku: true },
+      orderBy: { title: "asc" },
+    }),
+    db.storeLocation.findFirst({
+      where: { accountId: row.accountId, storeId: row.storeId, shopifyLocationGid: targetLocation },
+      select: { name: true },
+    }),
+    db.fulfillment.findFirst({
+      where: { accountId: row.accountId, id: row.fulfillmentId },
+      select: { connection: { select: { name: true } } },
+    }),
+    db.store.findFirst({ where: { accountId: row.accountId, id: row.storeId }, select: { name: true } }),
+  ]);
+  // The CRM's own read of the levels names the exact lines; without one (not read, or stale) only "some of" the
+  // lines Shopify was asked to move — never a guess stated as fact.
+  const missing = await linesNotStockedAt(db, row.accountId, row.storeId, targetLocation, lines);
+  const warehouse = shipment?.connection.name ?? "склада";
+  const where = location ? `„${location.name}“ (на ${warehouse})` : `на ${warehouse}`;
+  const after =
+    "Shopify ги е разпределил към друга локация и не ги премества там, където не се водят. Това НЕ значи, че ги " +
+    "няма в склада.";
+  return {
+    headline: missing.length
+      ? `${missing.length === 1 ? "1 артикул не е заведен" : `${missing.length} артикула не са заведени`} в Shopify локацията на ${warehouse}`
+      : `Shopify не премести артикулите към локацията на ${warehouse}`,
+    cause: missing.length
+      ? `${lineNames(missing)} не ${missing.length === 1 ? "е заведен" : "са заведени"} в Shopify локацията ${where}. ${after}`
+      : `Shopify казва, че не всички артикули се водят в локацията ${where}` +
+        `${lines.length ? ` (някои от: ${lineNames(lines)})` : ""}. ${after}`,
+    todo:
+      `Магазини → ${store?.name ?? "магазинът"} → „Наличности към Shopify“ → на реда на ${warehouse} ` +
+      "„Активирай продуктите в тази локация“ (собственик). После „Опитай пак“ в раздела „Shopify: изпълнение, " +
+      "проследяване, статуси“ на поръчката.",
+  };
+}
+
 interface KindContext {
   row: ClaimRow;
   mode: "DRY_RUN" | "LIVE";
@@ -963,7 +1063,7 @@ interface KindContext {
   writer: ShopifyClient;
   notifyCustomer: boolean;
   retryLater: (detail: string) => Promise<OutboundStatus>;
-  failVisibly: (reason: string, response?: unknown) => Promise<OutboundStatus>;
+  failVisibly: (reason: string, response?: unknown, explain?: FailExplain) => Promise<OutboundStatus>;
   alreadyThere: (gid: string, response: unknown) => Promise<OutboundStatus>;
   finalize: (
     data: Prisma.ShopifyWriteBackUpdateManyMutationInput,
@@ -1064,6 +1164,17 @@ async function moveToShipmentLocation(
         await ctx.failVisibly(
           `multiple_locations: move refused (${done} of ${planned.moves.length} moved): ${scrubText(userErrorText(errs) ?? "no answer")}`,
           answer,
+          // Shopify's words for a location that does not stock a line ("All line items must be stocked at the same
+          // location", "… does not stock the item"); never fatal: without it the task keeps Shopify's own words.
+          /stocked at the same location|not stock/i.test(userErrorText(errs) ?? "")
+            ? await notStockedExplain(ctx.row, read, planned.moves, targetLocation).catch((err: unknown) => {
+                logger.warn(
+                  { err, writeBackId: ctx.row.id },
+                  "shopify write-back: not-stocked explanation failed",
+                );
+                return undefined;
+              })
+            : undefined,
         ),
       );
     done++;
@@ -1749,6 +1860,77 @@ export async function queueShopifyCancels(opts: {
   return { created };
 }
 
+/**
+ * „Опитай пак“ (owner report 2026-12-08): a FULFIL row Shopify would not take (e.g. a line not stocked at the
+ * warehouse's location, fixed since with "Активирай продуктите в тази локация") is due again. Safe to repeat: the
+ * sender reads the order first, keeps the row's read-back key and fulfils only what is still open, so nothing is
+ * fulfilled twice; the TRACKING / EVENT rows it held back are re-armed by the sweep once it is SENT. Only where the
+ * sweep itself would send it (store LIVE, shipment still writable, inside the window) and never for a fulfillment
+ * Shopify itself reports failed / cancelled / gone (a retry would only fail the same way). The order's tasks are
+ * then settled by the same rules as „Провери задачите“; a new failure opens a new task.
+ */
+export function fulfilRetryable(
+  row: { kind: ShopifyWriteBackKind; status: OutboundStatus; lastError: string | null; createdAt: Date },
+  now: Date = new Date(),
+) {
+  return (
+    row.kind === "FULFIL" &&
+    row.status === "FAILED" &&
+    !(row.lastError ?? "").startsWith("shopify_fulfillment_") &&
+    row.createdAt.getTime() >= now.getTime() - WRITE_BACK_WINDOW_DAYS * 86_400_000
+  );
+}
+
+export async function retryFailedFulfil(
+  actor: ScopedActor,
+  input: { orderId: string; writeBackId: string },
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+  now: Date = new Date(),
+) {
+  assertCan(actor.role, "orders.fulfill");
+  const { accountId } = actor;
+  const before = await withAccountTransaction(accountId, async (tx) => {
+    const row = await tx.shopifyWriteBack.findFirst({
+      where: { accountId, id: input.writeBackId, orderId: input.orderId },
+      select: {
+        id: true,
+        kind: true,
+        status: true,
+        lastError: true,
+        createdAt: true,
+        fulfillmentId: true,
+        store: { select: { writeBackMode: true } },
+        order: { select: { companyId: true } },
+      },
+    });
+    if (!row || (actor.companyScope && !actor.companyScope.includes(row.order.companyId ?? "")))
+      throw new DomainError("not_found");
+    if (row.kind !== "FULFIL" || row.status !== "FAILED") throw new DomainError("not_failed");
+    const writable = await tx.fulfillment.count({ where: { id: row.fulfillmentId, ...writableShipment } });
+    if (!fulfilRetryable(row, now) || row.store.writeBackMode !== "LIVE" || !writable)
+      throw new DomainError("not_retryable");
+    const moved = await tx.shopifyWriteBack.updateMany({
+      where: { id: row.id, status: "FAILED" },
+      data: { status: "PENDING", attempts: 0, nextAttemptAt: null, lastError: null },
+    });
+    if (moved.count !== 1) throw new DomainError("not_failed");
+    return { id: row.id, status: row.status, lastError: row.lastError };
+  });
+  // (After the commit, as every other caller of recordAudit; the row's own history keeps the outcome too.)
+  await recordAudit({
+    accountId,
+    userId: actor.userId,
+    action: "shopify.writeback.retry",
+    entityType: "ShopifyWriteBack",
+    entityId: before.id,
+    before: { status: before.status, lastError: before.lastError },
+    after: { status: "PENDING" },
+    ip: meta.ip ?? null,
+    userAgent: meta.userAgent ?? null,
+  });
+  await settleOrderTasksNow(accountId, input.orderId, "shopify.writeback.retry");
+}
+
 /** Timeline + audit entry for every write-back outcome that matters (INTEGRATION_NOTES §6). */
 async function event(
   row: RowRef,
@@ -1779,12 +1961,17 @@ async function event(
   });
 }
 
-/** Write-back rows of one order for the order page (the caller has already checked the order's scope). */
-export function orderWriteBacks(accountId: string, orderId: string) {
-  return accountDb(accountId).shopifyWriteBack.findMany({
+/**
+ * Write-back rows of one order for the order page (the caller has already checked the order's scope). `canRetry`:
+ * „Опитай пак“ would be accepted (the same checks as retryFailedFulfil, so the button never shows only to be refused).
+ */
+export async function orderWriteBacks(accountId: string, orderId: string, now: Date = new Date()) {
+  const db = accountDb(accountId);
+  const rows = await db.shopifyWriteBack.findMany({
     where: { orderId },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: {
+      createdAt: true,
       id: true,
       fulfillmentId: true,
       fulfillment: { select: { carrier: true } },
@@ -1799,6 +1986,23 @@ export function orderWriteBacks(accountId: string, orderId: string) {
       shopifyFulfillmentGid: true,
       sentAt: true,
       updatedAt: true,
+      store: { select: { writeBackMode: true } },
     },
   });
+  const due = rows.filter((r) => r.store.writeBackMode === "LIVE" && fulfilRetryable(r, now));
+  const writable = due.length
+    ? new Set(
+        (
+          await db.fulfillment.findMany({
+            where: { accountId, id: { in: due.map((r) => r.fulfillmentId) }, ...writableShipment },
+            select: { id: true },
+          })
+        ).map((f) => f.id),
+      )
+    : new Set<string>();
+  const dueIds = new Set(due.map((r) => r.id));
+  return rows.map(({ store: _store, ...r }) => ({
+    ...r,
+    canRetry: dueIds.has(r.id) && writable.has(r.fulfillmentId),
+  }));
 }

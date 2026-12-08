@@ -1764,7 +1764,16 @@
         "DELIVERED": "delivered",
         "FAILURE": "failed / returned"
       },
-      "noTracking": "no tracking"
+      "noTracking": "no tracking",
+      "retry": {
+        "button": "Try again",
+        "sending": "Sending…",
+        "queued": "Will be sent again within a few minutes.",
+        "failed": "That did not work — reload the page.",
+        "notRetryable": "Cannot be retried: the store is not LIVE, the shipment was cancelled or it is too late. Mark the order in Shopify by hand.",
+        "notFailed": "Already retried or not failed — reload the page.",
+        "hint": "Once the cause is fixed (e.g. \"Activate the products at this location\"): the CRM tries again. Nothing is marked twice."
+      }
     },
     "carrierPick": {
       "title": "Choose the carrier for Shopify",

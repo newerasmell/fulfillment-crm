@@ -1,3 +1,4 @@
+import { WriteBackRetry } from "./writeback-retry";
 import { ConfirmDeletedByHand } from "./confirm-deleted";
 import { ManualLinkBlock } from "./manual-link-block";
 import { OrderComments } from "./comments";
@@ -1022,6 +1023,9 @@ export async function NewOrderView({
                         {tw(`status.${w.status}`)}
                       </span>
                       {w.lastError && <span className="text-sm text-warn">{w.lastError}</span>}
+                      {w.canRetry && can(ctx.role, "orders.fulfill") && (
+                        <WriteBackRetry orderId={order.id} writeBackId={w.id} />
+                      )}
                     </span>
                     {w.request && can(ctx.role, "outbox.payloads") && (
                       <details>

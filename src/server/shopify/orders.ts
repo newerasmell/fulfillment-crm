@@ -98,6 +98,65 @@ function meaningful(o: ShopifyOrder) {
   };
 }
 
+/**
+ * What changed in Shopify between two versions of an order, in Bulgarian (pure; owner report 2026-12-08). Items are
+ * compared by variant (a line removed and added again is no change), then the total, address and contact.
+ */
+export function describeShopifyChange(before: ShopifyOrder | null | undefined, now: ShopifyOrder): string[] {
+  if (!before?.lineItems) return [];
+  const items = (o: ShopifyOrder) => {
+    const m = new Map<string, { name: string; qty: number }>();
+    for (const l of o.lineItems.nodes) {
+      // (An old stored version may lack a field: never "undefined" / NaN in the task.)
+      const qty = Number.isFinite(l.currentQuantity) ? l.currentQuantity : 0;
+      const name = l.name ?? l.sku ?? "?";
+      const key = l.variant?.id ?? l.sku ?? name;
+      const cur = m.get(key);
+      m.set(key, { name, qty: (cur?.qty ?? 0) + qty });
+    }
+    return m;
+  };
+  const a = items(before);
+  const b = items(now);
+  const out: string[] = [];
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const was = a.get(key)?.qty ?? 0;
+    const is = b.get(key)?.qty ?? 0;
+    if (was === is) continue;
+    const name = `„${(b.get(key) ?? a.get(key))!.name}“`;
+    out.push(
+      is === 0 ? `махнат ${name}` : was === 0 ? `добавен ${name} × ${is}` : `${name}: ${was} → ${is} бр.`,
+    );
+  }
+  const total = [money(before.totalPriceSet), money(now.totalPriceSet)];
+  if (Number(total[0]) !== Number(total[1])) out.push(`сума ${total[0]} → ${total[1]}`);
+  if (!jsonEqual(normaliseAddress(before.shippingAddress), normaliseAddress(now.shippingAddress)))
+    out.push("адрес за доставка");
+  if ((before.phone ?? null) !== (now.phone ?? null)) out.push("телефон");
+  if ((before.email ?? null) !== (now.email ?? null)) out.push("имейл");
+  return out;
+}
+
+/**
+ * Payment changes only (pure): what is still owed and the gateways. These matter to the parcel only when it collects
+ * COD (paid in Shopify while the courier still collects = the customer pays twice); otherwise they are ordinary
+ * (a capture, "Mark as paid").
+ */
+export function describePaymentChange(before: ShopifyOrder | null | undefined, now: ShopifyOrder): string[] {
+  if (!before) return [];
+  const out: string[] = [];
+  const owed = [money(before.totalOutstandingSet), money(now.totalOutstandingSet)];
+  if (Number(owed[0]) !== Number(owed[1]))
+    out.push(
+      Number(owed[1]) === 0
+        ? `платена в Shopify (остатък ${owed[0]} → 0)`
+        : `остатък за плащане ${owed[0]} → ${owed[1]}`,
+    );
+  const gw = (o: ShopifyOrder) => [...(o.paymentGatewayNames ?? [])].sort().join(", ");
+  if (gw(before) !== gw(now)) out.push(`начин на плащане: ${gw(before) || "—"} → ${gw(now) || "—"}`);
+  return out;
+}
+
 /** The phone the import stores as Order.phone (order, then shipping address, then customer). */
 export function shopifyPhone(o: ShopifyOrder | null | undefined): string | null {
   if (!o) return null;
@@ -237,13 +296,61 @@ export async function importShopifyOrder(
         }
         const now = meaningful(o);
         if (before && !jsonEqual({ ...before, cancelled: false }, { ...now, cancelled: false })) {
-          await openTask(
-            tx,
-            accountId,
-            existing.id,
-            "shopify_changed_after_approval",
-            `Order ${o.name} changed in Shopify after approval — compare before shipping`,
-          );
+          // With a warehouse (owner report 2026-12-08: a line removed in Shopify from a parcel already packed): the
+          // parcel does not change with Shopify — CRITICAL, in Bulgarian, with what changed. Only while it is being
+          // sent or prepared there; a refund after shipping or delivery is ordinary (the WARNING below).
+          const shipment = await tx.fulfillment.findFirst({
+            where: {
+              accountId,
+              orderId: existing.id,
+              // Still at (or on the way to) the warehouse; UNKNOWN = a vendor status nobody mapped yet, often packed.
+              status: {
+                in: ["QUEUED", "SUBMITTING", "ACCEPTED", "PROCESSING", "ON_HOLD", "BLOCKED", "UNKNOWN"],
+              },
+            },
+            orderBy: { createdAt: "desc" },
+            select: { status: true, connection: { select: { name: true } } },
+          });
+          const raw = existing.raw as unknown as ShopifyOrder;
+          const what = shipment ? describeShopifyChange(raw, o) : [];
+          const pay = shipment ? describePaymentChange(raw, o) : [];
+          const codOrder =
+            isCod(raw.paymentGatewayNames ?? [], store.codGateways) ||
+            isCod(o.paymentGatewayNames, store.codGateways);
+          // Items, total, address, contact — or a payment change on a COD parcel. A payment-only change otherwise
+          // (a capture, "Mark as paid") is no reason to stop a correct parcel: the WARNING below.
+          const critical = !!shipment && (what.length > 0 || (codOrder && pay.length > 0));
+          const listed = [...what, ...(codOrder ? pay : [])];
+          const changes = `Промени в Shopify: ${listed.length ? listed.join("; ") : "данни на поръчката"}.`;
+          if (shipment && critical) {
+            const w = shipment.connection.name;
+            const accepted = shipment.status !== "QUEUED" && shipment.status !== "SUBMITTING";
+            await openTask(
+              tx,
+              accountId,
+              existing.id,
+              "shopify_changed_after_approval",
+              `Поръчка ${o.name}: променена в Shopify, ${accepted ? `след като складът ${w} я прие` : `докато се изпраща към склада ${w}`} — ` +
+                `пратката НЕ се променя. Отменете в склада или се свържете с клиента`,
+              {
+                severity: "CRITICAL",
+                body: [
+                  changes,
+                  `Складът ${w} изпраща поръчката както беше одобрена. Промяна в Shopify не променя пратката, а само ` +
+                    "разминава Shopify със склада (и с наложения платеж). Решете: отказ в склада и ново изпращане, " +
+                    "или разговор с клиента — после върнете Shopify в съответствие.",
+                ].join("\n\n"),
+                more: `${o.updatedAt}: ${changes}`,
+              },
+            );
+          } else
+            await openTask(
+              tx,
+              accountId,
+              existing.id,
+              "shopify_changed_after_approval",
+              `Order ${o.name} changed in Shopify after approval — compare before shipping`,
+            );
         }
         return { orderId: existing.id, outcome: "updated" as const };
       }
@@ -580,18 +687,35 @@ async function openTask(
   orderId: string,
   kind: string,
   title: string,
+  extra: { severity?: "WARNING" | "CRITICAL"; body?: string; more?: string } = {},
 ) {
   const open = await tx.alert.findFirst({
     where: { accountId, entityType: "Order", entityId: orderId, kind, status: { not: "RESOLVED" } },
+    select: { id: true, severity: true, body: true },
   });
-  if (open) return;
+  if (open) {
+    // Still open: a more serious case takes it over (title, severity, body); a later change is added to it.
+    if (extra.severity === "CRITICAL" && open.severity !== "CRITICAL")
+      await tx.alert.update({
+        where: { id: open.id },
+        data: { severity: "CRITICAL", title: title.slice(0, 300), body: extra.body?.slice(0, 2000) ?? null },
+      });
+    // The newest change on top (the 2000-character limit cuts the oldest); the same change again changes nothing.
+    else if (extra.more && !(open.body ?? "").includes(extra.more))
+      await tx.alert.update({
+        where: { id: open.id },
+        data: { body: `${extra.more}${open.body ? `\n\n${open.body}` : ""}`.slice(0, 2000) },
+      });
+    return;
+  }
   await tx.alert.create({
     data: {
       accountId,
       kind,
       isTask: true,
-      severity: "WARNING",
-      title,
+      severity: extra.severity ?? "WARNING",
+      title: title.slice(0, 300),
+      ...(extra.body ? { body: extra.body.slice(0, 2000) } : {}),
       entityType: "Order",
       entityId: orderId,
     },
