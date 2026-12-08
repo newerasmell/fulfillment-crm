@@ -1734,6 +1734,7 @@
       "check_stale": "The order changed after approval — check it again.",
       "connection_disabled": "The warehouse connection is disabled.",
       "connection_read_only": "The connection is read-only — nothing is sent.",
+      "shopify_cancelled": "The order was cancelled in Shopify — it is not sent to a warehouse.",
       "hard_findings": "There are blocking problems.",
       "new_warnings": "New warnings since the review.",
       "connection_type_unsupported": "This warehouse does not fulfil orders.",

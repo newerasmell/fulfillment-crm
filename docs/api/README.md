@@ -64,9 +64,23 @@ unlocks tracking. Without the e-mail, `tracking_numbers` is empty; the status, l
 `order_number`, `status`, `store`, `placed_at`, `items[]` (`sku`, `name`, `qty`, `allocation`, `expected_ship_date`),
 `shipments[]` (live parcels only: `source`, `warehouse`, `status`, `carrier`, `tracking_numbers`, `shipped_at`,
 `delivered_at` — `source: "shopify"` for an order shipped outside the CRM: Shopify's own fulfillment, no warehouse,
-no dates; never a fulfillment the CRM itself wrote),
-`updated_at`. When the number repeats across stores, the most recent (matching) order is returned and
+no dates; never a fulfillment the CRM itself wrote; `warehouse_status_raw`: the warehouse's own status as it reports
+it, e.g. FHB `pending`, euShipments `Awaiting pickup` — `null` before its first report; `warehouse_status_at`: since
+when it has had that status; `warehouse_cancellable`: the parcel can still be stopped),
+`cancel` (`possible`, `needs_warehouse_cancel`, `cancelled_in_shopify`, `reason`), `updated_at`. When the number repeats across stores, the most recent (matching) order is returned and
 `other_orders_with_this_number` says how many others exist.
+
+**Stopping an order (`cancel`).** Read-only: the API never cancels anything.
+
+- `possible: true, needs_warehouse_cancel: false` (`not_sent_yet`): nothing has left the CRM — cancelling the order in
+  Shopify is enough. The CRM never sends an order once it has seen it cancelled there (`cancelled_in_shopify: true`,
+  usually within a minute); read the order again after cancelling to confirm.
+- `possible: true, needs_warehouse_cancel: true` (`at_warehouse_cancellable`): the warehouse still allows a cancel
+  (FHB `pending`, euShipments before pickup); cancel in Shopify AND a person cancels it at the warehouse („Откажи в
+  склада“ in the CRM).
+- `possible: false`: `being_sent` (right now — ask again in a minute), `unknown` (the send's result is not known yet;
+  a person checks it), `warehouse_processing` (picked, packed, held by the warehouse or a status the CRM does not
+  know), `shipped`, `already_cancelled` — promise no cancel; the customer refuses the parcel on delivery.
 
 `status` (public set, never the CRM's internal names): `processing` (with us, being checked / prepared),
 `awaiting_stock`, `at_warehouse`, `packing`, `shipped`, `delivered`, `returning`, `returned`, `cancelled`,

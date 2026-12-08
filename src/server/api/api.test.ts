@@ -4,6 +4,7 @@ import { POST as batchPOST } from "@/app/api/v1/stock/batch/route";
 import { GET as orderGET } from "@/app/api/v1/orders/[number]/route";
 import { systemDb } from "@/server/db/client";
 import { euTestGroup } from "@/server/eushipments/test-fixtures";
+import { enqueueOutbound } from "@/server/outbox/outbox";
 import {
   API_RATE_PER_MINUTE,
   authenticateApiKey,
@@ -13,7 +14,13 @@ import {
   resetRateLimits,
   revokeApiKey,
 } from "./keys";
-import { allocationOf, publicOrderStatus } from "./orders";
+import {
+  allocationOf,
+  cancelStateOf,
+  publicOrderStatus,
+  shipmentCancellable,
+  type CancelShipment,
+} from "./orders";
 import { resetFailedAuth } from "./http";
 import { brandFromName, productFacts, restockStatus } from "./stock";
 
@@ -69,6 +76,60 @@ describe("read-only API: pure parts", () => {
     expect(publicOrderStatus("BLOCKED", true)).toBe("awaiting_stock");
     expect(publicOrderStatus("QTY_HOLD", false)).toBe("on_hold");
     expect(publicOrderStatus("SUBMIT_FAILED", false)).toBe("on_hold");
+  });
+});
+
+describe("cancelStateOf (pure)", () => {
+  it("before a warehouse: Shopify is enough; at the warehouse only while it allows a cancel; never once moving", () => {
+    const o = (status: string, cancelledInShopify = false) => ({ status, cancelledInShopify });
+    const q = (
+      status: string,
+      warehouseAllows = false,
+      sending: "no" | "yes" | "unknown" = "no",
+    ): CancelShipment => ({ status, warehouseAllows, sending });
+    expect(cancelStateOf(o("NEEDS_REVIEW"), [], false)).toEqual({
+      possible: true,
+      needs_warehouse_cancel: false,
+      cancelled_in_shopify: false,
+      reason: "not_sent_yet",
+    });
+    expect(cancelStateOf(o("QUEUED"), [q("QUEUED")], false)).toMatchObject({
+      possible: true,
+      needs_warehouse_cancel: false,
+      reason: "not_sent_yet",
+    });
+    // Queued in the CRM but its create-order is on its way / sent / unknown: never "Shopify is enough".
+    expect(cancelStateOf(o("QUEUED"), [q("QUEUED", false, "yes")], false)).toMatchObject({
+      possible: false,
+      reason: "being_sent",
+    });
+    expect(cancelStateOf(o("QUEUED"), [q("QUEUED", false, "unknown")], false)).toMatchObject({
+      possible: false,
+      reason: "unknown",
+    });
+    expect(cancelStateOf(o("ACCEPTED"), [q("ACCEPTED", true)], false)).toEqual({
+      possible: true,
+      needs_warehouse_cancel: true,
+      cancelled_in_shopify: false,
+      reason: "at_warehouse_cancellable",
+    });
+    expect(cancelStateOf(o("ACCEPTED"), [q("ACCEPTED", false)], false).reason).toBe("warehouse_processing");
+    expect(cancelStateOf(o("PROCESSING"), [q("PROCESSING")], false).reason).toBe("warehouse_processing");
+    expect(cancelStateOf(o("SUBMITTING"), [q("SUBMITTING")], false).reason).toBe("being_sent");
+    expect(cancelStateOf(o("SHIPPED"), [q("SHIPPED")], false).reason).toBe("shipped");
+    // Two parcels, one already shipped: no cancel promised for the order.
+    expect(cancelStateOf(o("ACCEPTED"), [q("ACCEPTED", true), q("SHIPPED")], false).possible).toBe(false);
+    expect(cancelStateOf(o("APPROVED"), [], true).reason).toBe("shipped");
+    expect(cancelStateOf(o("CANCELLED"), [], false).reason).toBe("already_cancelled");
+    expect(cancelStateOf(o("APPROVED", true), [], false).cancelled_in_shopify).toBe(true);
+  });
+
+  it("a parcel is cancellable while queued and not on its way, or while the warehouse allows it", () => {
+    expect(shipmentCancellable({ status: "QUEUED", sending: "no", warehouseAllows: false })).toBe(true);
+    expect(shipmentCancellable({ status: "QUEUED", sending: "yes", warehouseAllows: false })).toBe(false);
+    expect(shipmentCancellable({ status: "QUEUED", sending: "unknown", warehouseAllows: false })).toBe(false);
+    expect(shipmentCancellable({ status: "ACCEPTED", sending: "no", warehouseAllows: true })).toBe(true);
+    expect(shipmentCancellable({ status: "PROCESSING", sending: "no", warehouseAllows: false })).toBe(false);
   });
 });
 
@@ -339,11 +400,132 @@ describe("read-only API (DB)", () => {
       verified: false,
       items: [{ sku, name: "Synthetic Sauvage", qty: 3, allocation: "reserved", expected_ship_date: null }],
       shipments: [],
+      cancel: {
+        possible: true,
+        needs_warehouse_cancel: false,
+        cancelled_in_shopify: false,
+        reason: "not_sent_yet",
+      },
     });
     const nf = await orderGET(get(`/orders/NOPE${stamp}`, key), {
       params: Promise.resolve({ number: `NOPE${stamp}` }),
     });
     expect(nf.status).toBe(404);
+  });
+
+  it("per parcel: the warehouse's raw status, since when, and whether it can still be stopped", async () => {
+    const mk = async (n: string) =>
+      g.db.order.create({
+        data: {
+          accountId: g.accountId,
+          source: "SHOPIFY",
+          storeId: g.store.id,
+          companyId: g.company.id,
+          number: `#${n}`,
+          status: "QUEUED",
+          customerName: "Synthetic Person",
+          shippingAddress: { name: "Synthetic Person", city: "Sofia", zip: "1000", countryCode: "BG" },
+          currency: "EUR",
+          subtotal: 10,
+          total: 10,
+          paymentMethod: "COD",
+          placedAt: new Date("2026-12-01T10:00:00Z"),
+        },
+      });
+    const read = async (n: string) => {
+      const r = await orderGET(get(`/orders/${n}`, key), { params: Promise.resolve({ number: n }) });
+      expect(r.status).toBe(200);
+      return (await r.json()) as {
+        shipments: Record<string, unknown>[];
+        cancel: Record<string, unknown>;
+      };
+    };
+
+    // At the warehouse, status "Awaiting pickup" since the second event with it (an older, other status before).
+    const atWh = `SYNWH${stamp}`;
+    const o1 = await mk(atWh);
+    await g.db.order.update({ where: { id: o1.id }, data: { status: "ACCEPTED" } });
+    const f1 = await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: o1.id,
+        connectionId: g.connection.id,
+        externalId: `TST-WH-${stamp}`,
+        status: "ACCEPTED",
+        rawStatus: "Awaiting pickup",
+        submittedAt: new Date(),
+      },
+    });
+    const ev = (rawStatus: string, at: string) => ({
+      accountId: g.accountId,
+      fulfillmentId: f1.id,
+      occurredAt: new Date(at),
+      source: "POLL",
+      rawStatus,
+    });
+    await g.db.fulfillmentEvent.createMany({
+      data: [
+        ev("New", "2026-12-08T08:00:00Z"),
+        ev("Awaiting pickup", "2026-12-08T09:00:00Z"),
+        ev("Awaiting pickup", "2026-12-08T10:00:00Z"),
+        // Not the warehouse's status: a courier message and a Shopify write-back note, newer — skipped.
+        { ...ev("Delivery attempt", "2026-12-08T11:00:00Z"), source: "fhb:courier" },
+        { ...ev("sent", "2026-12-08T12:00:00Z"), source: "shopify.writeback" },
+      ],
+    });
+    const a = await read(atWh);
+    expect(a.shipments[0]).toMatchObject({
+      warehouse_status_raw: "Awaiting pickup",
+      warehouse_status_at: "2026-12-08T09:00:00.000Z",
+      warehouse_cancellable: true,
+    });
+    expect(a.cancel).toMatchObject({
+      possible: true,
+      needs_warehouse_cancel: true,
+      reason: "at_warehouse_cancellable",
+    });
+
+    // Queued in the CRM, but its create-order is being sent: never "cancelling in Shopify is enough".
+    const sending = `SYNSEND${stamp}`;
+    const o2 = await mk(sending);
+    const f2 = await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: o2.id,
+        connectionId: g.connection.id,
+        externalId: `TST-SEND-${stamp}`,
+        status: "QUEUED",
+      },
+    });
+    const { request } = await enqueueOutbound({
+      accountId: g.accountId,
+      connectionId: g.connection.id,
+      operation: "eushipments.createOrder",
+      idempotencyKey: `order:TST-SEND-${stamp}`,
+      payload: { body: {}, ctx: { fulfillmentId: f2.id } },
+      fulfillmentId: f2.id,
+    });
+    const queued = await read(sending);
+    expect(queued.shipments[0]).toMatchObject({
+      warehouse_status_raw: null,
+      warehouse_status_at: null,
+      warehouse_cancellable: true,
+    });
+    expect(queued.cancel).toMatchObject({ possible: true, reason: "not_sent_yet" });
+    for (const [status, reason] of [
+      ["SENDING", "being_sent"],
+      ["SENT", "being_sent"],
+      ["UNCERTAIN", "unknown"],
+    ] as const) {
+      await g.db.outboundRequest.update({ where: { id: request.id }, data: { status } });
+      const r = await read(sending);
+      expect(r.shipments[0]?.warehouse_cancellable, status).toBe(false);
+      expect(r.cancel, status).toMatchObject({ possible: false, needs_warehouse_cancel: false, reason });
+    }
+
+    // Seen cancelled in Shopify.
+    await g.db.order.update({ where: { id: o2.id }, data: { cancelledAt: new Date() } });
+    expect((await read(sending)).cancel.cancelled_in_shopify).toBe(true);
   });
 
   it("% and _ are never wildcards: exact SKUs and order numbers only", async () => {

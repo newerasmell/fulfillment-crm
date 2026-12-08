@@ -1,6 +1,8 @@
 import { ShopifyOrder } from "@/integrations/shopify/orders";
 import { foreignShopifyFulfillments } from "@/lib/shopify-fulfillments";
 import { accountDb } from "@/server/db/client";
+import { COURIER_SOURCE } from "@/server/fhb/courier";
+import { warehouseCancelRefusal } from "@/server/override/warehouse-cancel";
 
 import { escapeLike } from "./stock";
 
@@ -46,6 +48,75 @@ export const publicOrderStatus = (status: string, awaitingStock: boolean) =>
 const SHIPPED = new Set(["SHIPPED", "DELIVERED", "COD_PAID", "RETURNING", "RETURN_RECEIVED"]);
 const INACTIVE = new Set(["CANCELLED", "SUBMIT_FAILED"]);
 const HELD = new Set(["ON_HOLD", "QTY_HOLD", "BLOCKED", "SUBMIT_FAILED", "UNKNOWN", "EXCEPTION"]);
+
+export interface CancelState {
+  /** Stopping the order now still keeps it from leaving the warehouse. */
+  possible: boolean;
+  /** Also a person must cancel the shipment at the warehouse (the CRM's „Откажи в склада“); else Shopify is enough. */
+  needs_warehouse_cancel: boolean;
+  /** The CRM has seen the order cancelled in Shopify (webhook / sync, usually within a minute). */
+  cancelled_in_shopify: boolean;
+  reason:
+    | "not_sent_yet"
+    | "at_warehouse_cancellable"
+    | "being_sent"
+    | "unknown"
+    | "warehouse_processing"
+    | "shipped"
+    | "already_cancelled";
+}
+
+/** What the API knows about one live parcel for a cancel. */
+export interface CancelShipment {
+  status: string;
+  /** Its create-order may be at the warehouse: being sent, sent, or an unknown outcome. */
+  sending: "no" | "yes" | "unknown";
+  /** At the warehouse and the warehouse still allows a cancel (the „Откажи в склада“ rule). */
+  warehouseAllows: boolean;
+}
+
+/** Pure: this parcel can still be stopped (queued in the CRM and not on its way, or cancellable at the warehouse). */
+export const shipmentCancellable = (f: CancelShipment) =>
+  f.status === "QUEUED" ? f.sending === "no" : f.warehouseAllows;
+
+/**
+ * Pure: can the order still be stopped (support-bot question 2026-12-08)? Not sent yet (no live parcel, or only one
+ * queued in the CRM whose create-order never left): cancelling in Shopify is enough — once the CRM has seen the
+ * cancel it never sends the order. At the warehouse: only while the warehouse allows a cancel (FHB `pending`,
+ * euShipments before pickup), and a person cancels it there too. Being sent, an unknown send result, held, picked or
+ * shipped: no — the customer refuses the parcel instead.
+ */
+export function cancelStateOf(
+  order: { status: string; cancelledInShopify: boolean },
+  shipments: CancelShipment[],
+  shippedOutside: boolean,
+): CancelState {
+  const cancelled_in_shopify = order.cancelledInShopify;
+  const no = (reason: CancelState["reason"]): CancelState => ({
+    possible: false,
+    needs_warehouse_cancel: false,
+    cancelled_in_shopify,
+    reason,
+  });
+  if (order.status === "CANCELLED") return no("already_cancelled");
+  if (shippedOutside || SHIPPED.has(order.status) || order.status === "FULFILLED_EXTERNALLY")
+    return no("shipped");
+  if (shipments.some((f) => SHIPPED.has(f.status))) return no("shipped");
+  const queued = shipments.filter((f) => f.status === "QUEUED");
+  if (shipments.some((f) => f.status === "SUBMITTING") || queued.some((f) => f.sending === "yes"))
+    return no("being_sent");
+  if (queued.some((f) => f.sending === "unknown")) return no("unknown");
+  const atWarehouse = shipments.filter((f) => f.status !== "QUEUED");
+  if (atWarehouse.some((f) => !f.warehouseAllows)) return no("warehouse_processing");
+  return atWarehouse.length
+    ? {
+        possible: true,
+        needs_warehouse_cancel: true,
+        cancelled_in_shopify,
+        reason: "at_warehouse_cancellable",
+      }
+    : { possible: true, needs_warehouse_cancel: false, cancelled_in_shopify, reason: "not_sent_yet" };
+}
 
 export type Allocation =
   "reserved" | "awaiting_stock" | "picked" | "shipped" | "cancelled" | "on_hold" | "unknown";
@@ -106,6 +177,7 @@ export async function orderStatus(
       status: true,
       placedAt: true,
       updatedAt: true,
+      cancelledAt: true,
       email: true,
       shippingAddress: true,
       raw: true,
@@ -123,12 +195,28 @@ export async function orderStatus(
         select: {
           id: true,
           status: true,
+          rawStatus: true,
+          submittedAt: true,
+          createdAt: true,
           carrier: true,
           trackingNumbers: true,
+          manualShipment: { select: { id: true } },
+          outboundRequests: {
+            where: { operation: { in: ["fhb.order.create", "eushipments.createOrder"] } },
+            select: { status: true },
+          },
+          // When the warehouse's current status was first seen (its events, newest first).
+          events: {
+            // The warehouse's own status reports only: courier messages and Shopify write-back notes carry a rawStatus too.
+            where: { rawStatus: { not: null }, source: { notIn: [COURIER_SOURCE, "shopify.writeback"] } },
+            select: { rawStatus: true, occurredAt: true },
+            orderBy: { occurredAt: "desc" },
+            take: 20,
+          },
           shippedAt: true,
           deliveredAt: true,
           updatedAt: true,
-          connection: { select: { name: true } },
+          connection: { select: { name: true, type: true } },
           lines: { select: { orderLineId: true } },
         },
         orderBy: { createdAt: "asc" },
@@ -174,7 +262,37 @@ export async function orderStatus(
         : [],
       shipped_at: null,
       delivered_at: null,
+      warehouse_status_raw: null,
+      warehouse_status_at: null,
+      warehouse_cancellable: false,
     }));
+  // Per live parcel, for a cancel: is its create-order on its way (never promise a stop then), and does the warehouse
+  // still allow a cancel (the same rule as „Откажи в склада“).
+  const cancelOf = (f: (typeof live)[number]): CancelShipment => {
+    const st = new Set(f.outboundRequests.map((r) => r.status));
+    return {
+      status: f.status,
+      sending: st.has("UNCERTAIN") ? "unknown" : st.has("SENDING") || st.has("SENT") ? "yes" : "no",
+      warehouseAllows:
+        warehouseCancelRefusal({
+          status: f.status,
+          rawStatus: f.rawStatus,
+          submittedAt: f.submittedAt,
+          createdAt: f.createdAt,
+          connectionType: f.connection.type,
+          label: !!f.manualShipment,
+        }) === null,
+    };
+  };
+  /** Since when the parcel has had its current warehouse status (the oldest event in the newest run of it). */
+  const statusSince = (f: (typeof live)[number]) => {
+    let at: Date | null = null;
+    for (const e of f.events) {
+      if (e.rawStatus !== f.rawStatus) break;
+      at = e.occurredAt;
+    }
+    return at?.toISOString() ?? null;
+  };
   return {
     order_number: o.number.replace(/^#+/, ""),
     status: publicOrderStatus(o.status, waits),
@@ -201,9 +319,18 @@ export async function orderStatus(
         tracking_numbers: verified ? f.trackingNumbers : [],
         shipped_at: f.shippedAt?.toISOString() ?? null,
         delivered_at: f.deliveredAt?.toISOString() ?? null,
+        // As the warehouse reports it (FHB "pending", euShipments "Awaiting pickup" …), and since when.
+        warehouse_status_raw: f.rawStatus?.slice(0, 100) ?? null,
+        warehouse_status_at: statusSince(f),
+        warehouse_cancellable: shipmentCancellable(cancelOf(f)),
       })),
       ...shopifyParcels,
     ],
+    cancel: cancelStateOf(
+      { status: o.status, cancelledInShopify: !!o.cancelledAt },
+      live.map(cancelOf),
+      shopifyParcels.length > 0,
+    ),
     other_orders_with_this_number: matching.length - 1,
     updated_at: updated.toISOString(),
   };

@@ -430,7 +430,12 @@ describe("Fulfill at FHB (P4-06)", () => {
     });
 
     await setMode("LIVE");
-    expect(await dryRunBacklogCount(g.owner, fhbId)).toBeGreaterThanOrEqual(1);
+    const before = await dryRunBacklogCount(g.owner, fhbId);
+    expect(before).toBeGreaterThanOrEqual(1);
+    // Cancelled in Shopify: no longer offered (and never sent from the backlog).
+    await sys().order.update({ where: { id: order.id }, data: { cancelledAt: new Date() } });
+    expect(await dryRunBacklogCount(g.owner, fhbId)).toBe(before - 1);
+    await sys().order.update({ where: { id: order.id }, data: { cancelledAt: null } });
     // A member limited to other companies sees none of them.
     const restricted: ScopedActor = { ...operator, companyScope: ["another-company"] };
     expect(await dryRunBacklogCount(restricted, fhbId)).toBe(0);

@@ -7,6 +7,7 @@ import { TokenProvider } from "@/integrations/shopify/token";
 import { WEBHOOK_TOPICS, verifyWebhookHmac, webhookTarget } from "@/integrations/shopify/webhooks";
 import { bootstrapOwner } from "@/server/auth/users";
 import { accountDb, systemDb } from "@/server/db/client";
+import { enqueueOutbound } from "@/server/outbox/outbox";
 import { createStore, type ScopedActor } from "@/server/stores";
 import {
   backfillWindows,
@@ -444,6 +445,43 @@ describe("Shopify import (DB)", () => {
     });
     expect((await db.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe("APPROVED");
     expect(await tasks()).toEqual(["shopify_cancelled_after_approval", "shopify_changed_after_approval"]);
+  });
+
+  it("cancelled in Shopify with a shipment still waiting in the CRM: the shipment stops at once, nothing is sent", async () => {
+    const s = await store();
+    const db = accountDb(accountId);
+    const o = order({ id: "gid://shopify/Order/2061", name: "#2061" });
+    const { orderId } = await importShopifyOrder(accountId, s, o);
+    await db.order.update({ where: { id: orderId }, data: { status: "QUEUED" } });
+    const company = await systemDb().company.findFirstOrThrow({ where: { accountId } });
+    const conn = await db.fulfillmentConnection.create({
+      data: { accountId, companyId: company.id, type: "EUSHIPMENTS", name: "Склад Ц" },
+    });
+    const f = await db.fulfillment.create({
+      data: { accountId, orderId, connectionId: conn.id, externalId: "X-2061", status: "QUEUED" },
+    });
+    const { request } = await enqueueOutbound({
+      accountId,
+      connectionId: conn.id,
+      operation: "eushipments.createOrder",
+      idempotencyKey: "order:X-2061",
+      payload: { body: {}, ctx: { fulfillmentId: f.id } },
+      fulfillmentId: f.id,
+    });
+    await importShopifyOrder(accountId, s, {
+      ...o,
+      updatedAt: "2026-11-01T11:00:00Z",
+      cancelledAt: "2026-11-01T11:00:00Z",
+    });
+    expect(await db.outboundRequest.findUniqueOrThrow({ where: { id: request.id } })).toMatchObject({
+      status: "REFUSED",
+      lastError: "shopify_cancelled",
+    });
+    expect((await db.fulfillment.findUniqueOrThrow({ where: { id: f.id } })).status).toBe("SUBMIT_FAILED");
+    // One task: the import's „check the warehouse“ one, told that nothing reached the warehouse.
+    const open = await db.alert.findMany({ where: { entityId: orderId, status: { not: "RESOLVED" } } });
+    expect(open.map((a) => a.kind)).toEqual(["shopify_cancelled_after_approval"]);
+    expect(open[0]!.body).toContain("Не е изпратена към склада: X-2061");
   });
 
   it("changed in Shopify after a warehouse accepted it: CRITICAL, in Bulgarian, saying what changed", async () => {

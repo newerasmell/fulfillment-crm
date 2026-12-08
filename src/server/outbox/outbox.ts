@@ -178,11 +178,11 @@ const CREATE_ORDER_OPS = new Set(["fhb.order.create", "eushipments.createOrder"]
 
 async function createOrderPaymentUnclear(
   tx: Prisma.TransactionClient,
-  req: { operation: string; fulfillmentId: string | null },
+  req: { accountId: string; operation: string; fulfillmentId: string | null },
 ) {
   if (!CREATE_ORDER_OPS.has(req.operation) || !req.fulfillmentId) return null;
-  const f = await tx.fulfillment.findUnique({
-    where: { id: req.fulfillmentId },
+  const f = await tx.fulfillment.findFirst({
+    where: { id: req.fulfillmentId, accountId: req.accountId },
     select: {
       order: {
         select: {
@@ -209,7 +209,7 @@ async function failUnclearPayment(
   req: { accountId: string; fulfillmentId: string | null },
   unclear: { bg: string; en: string },
 ) {
-  const f = await tx.fulfillment.findUnique({ where: { id: req.fulfillmentId! } });
+  const f = await tx.fulfillment.findFirst({ where: { id: req.fulfillmentId!, accountId: req.accountId } });
   if (!f) return;
   if (["QUEUED", "SUBMITTING"].includes(f.status))
     await tx.fulfillment.update({ where: { id: f.id }, data: { status: "SUBMIT_FAILED" } });
@@ -233,6 +233,129 @@ async function failUnclearPayment(
       entityType: "Order",
       entityId: f.orderId,
     },
+  });
+}
+
+/**
+ * The order was cancelled in Shopify (support-bot question 2026-12-08: a customer cancels, the order is cancelled in
+ * Shopify, and the approved order must not reach the warehouse afterwards). Checked at the last line before a
+ * create-order, like the payment guard: also for a request queued before the cancel (CANARY waiting for a click, a
+ * DRY_RUN backlog sent later).
+ */
+async function createOrderShopifyCancelled(
+  tx: Prisma.TransactionClient,
+  req: { accountId: string; operation: string; fulfillmentId: string | null },
+) {
+  if (!CREATE_ORDER_OPS.has(req.operation) || !req.fulfillmentId) return false;
+  const f = await tx.fulfillment.findFirst({
+    where: { id: req.fulfillmentId, accountId: req.accountId },
+    select: { order: { select: { cancelledAt: true } } },
+  });
+  return !!f?.order.cancelledAt;
+}
+
+async function failShopifyCancelled(
+  tx: Prisma.TransactionClient,
+  req: { accountId: string; fulfillmentId: string | null },
+) {
+  const f = await tx.fulfillment.findFirst({ where: { id: req.fulfillmentId!, accountId: req.accountId } });
+  if (!f) return;
+  // The order row next (after the request locks): the sender and a stop on one order, or two stops, take turns, so
+  // one task is opened, not two.
+  await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${f.orderId} AND "accountId" = ${req.accountId} FOR NO KEY UPDATE`;
+  await tx.fulfillment.updateMany({
+    where: { id: f.id, accountId: req.accountId, status: { in: ["QUEUED", "SUBMITTING"] } },
+    data: { status: "SUBMIT_FAILED" },
+  });
+  await transition(tx, {
+    orderId: f.orderId,
+    to: "SUBMIT_FAILED",
+    cause: "submit_failed",
+    actor: { kind: "system" },
+    source: "outbox.shopify_cancelled_guard",
+    reason: "shopify_cancelled",
+    mode: "follow",
+  });
+  // One task for one cancel: the import's „cancelled in Shopify after approval — check the warehouse“ task, when
+  // open, is told the answer (nothing reached the warehouse); else a task of its own.
+  const note =
+    `Не е изпратена към склада: ${f.externalId} е анулирана в Shopify, нищо не е тръгнало към склада. ` +
+    "Анулирайте поръчката и в CRM (бутон „Анулирай“), после приключете задачата.";
+  const open = await tx.alert.findFirst({
+    where: {
+      accountId: req.accountId,
+      kind: { in: ["shopify_cancelled_after_approval", "order_shopify_cancelled_not_sent"] },
+      entityType: "Order",
+      entityId: f.orderId,
+      status: { not: "RESOLVED" },
+    },
+    select: { id: true, body: true },
+  });
+  if (open) {
+    if (!(open.body ?? "").includes(note))
+      await tx.alert.update({
+        where: { id: open.id },
+        data: { body: `${note}${open.body ? `\n\n${open.body}` : ""}`.slice(0, 2000) },
+      });
+    return;
+  }
+  await tx.alert.create({
+    data: {
+      accountId: req.accountId,
+      kind: "order_shopify_cancelled_not_sent",
+      isTask: true,
+      severity: "WARNING",
+      title: `Не е изпратена към склада: ${f.externalId} е анулирана в Shopify`,
+      body: note,
+      entityType: "Order",
+      entityId: f.orderId,
+    },
+  });
+}
+
+/** A create-order in one of these may be at the warehouse (or is being sent): never touched here. */
+const CREATE_IN_FLIGHT = new Set<OutboundStatus>(["SENDING", "SENT", "UNCERTAIN"]);
+
+/**
+ * „Изпрати“ on an order cancelled in Shopify whose shipment is still QUEUED (a DRY_RUN backlog, a refused or failed
+ * create-order): the create requests that never reached the warehouse are refused and the shipment stops the same
+ * way as at send time, so it does not hold stock or the order forever. A request that may be at the warehouse
+ * (sending, sent, unknown result) is left alone — a person decides. Returns whether something was stopped.
+ */
+export async function stopShopifyCancelledShipments(accountId: string, orderId: string): Promise<boolean> {
+  return withSystemTransaction(async (tx) => {
+    const order = await tx.order.findFirst({
+      where: { id: orderId, accountId },
+      select: { cancelledAt: true },
+    });
+    if (!order?.cancelledAt) return false;
+    // Every create request of the order's queued shipments locked at once, in one order, before any write: the
+    // sender holds one request and then the order row, so taking them one shipment at a time could deadlock.
+    const reqs = await tx.$queryRaw<{ id: string; status: OutboundStatus; fulfillmentId: string }[]>`
+      SELECT r.id, r.status, r."fulfillmentId" FROM "OutboundRequest" r
+      JOIN "Fulfillment" f ON f.id = r."fulfillmentId" AND f."accountId" = r."accountId"
+      WHERE r."accountId" = ${accountId} AND f."orderId" = ${orderId} AND f.status = 'QUEUED'
+        AND r.operation IN ('fhb.order.create', 'eushipments.createOrder')
+      ORDER BY r.id
+      FOR UPDATE OF r`;
+    const shipments = await tx.fulfillment.findMany({
+      where: { accountId, orderId, status: "QUEUED" },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    let stopped = false;
+    for (const f of shipments) {
+      const mine = reqs.filter((r) => r.fulfillmentId === f.id);
+      if (mine.some((r) => CREATE_IN_FLIGHT.has(r.status))) continue;
+      // A DRY_RUN_RECORDED one too, on purpose: the backlog must never re-arm it for a cancelled order.
+      await tx.outboundRequest.updateMany({
+        where: { id: { in: mine.map((r) => r.id) }, accountId, status: { notIn: [...CREATE_IN_FLIGHT] } },
+        data: { status: "REFUSED", lastError: "shopify_cancelled", nextAttemptAt: null },
+      });
+      await failShopifyCancelled(tx, { accountId, fulfillmentId: f.id });
+      stopped = true;
+    }
+    return stopped;
   });
 }
 
@@ -315,6 +438,10 @@ export async function processOutbound(
       decision.action === "send_test_mode" ||
       decision.action === "record_dry_run"
     ) {
+      if (await createOrderShopifyCancelled(tx, req)) {
+        await failShopifyCancelled(tx, req);
+        return finish("REFUSED", "shopify_cancelled");
+      }
       const unclear = await createOrderPaymentUnclear(tx, req);
       if (unclear) {
         await failUnclearPayment(tx, req, unclear);
