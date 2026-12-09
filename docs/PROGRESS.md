@@ -877,6 +877,85 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   cancel is not sent, row FAILED `prepaid_at_send`, CRITICAL task „ПЛАТЕНА - ВАЖНО! Анулирана в CRM, но НЕ в Shopify“.
   Removed the dead prepaid branch of the sender's task; ShopifyOrderCancel.prepaid is always false (kept for
   compatibility).
+- 2026-12-09 Bot auto-cancel circuit breaker (owner decision; docs/api/README.md „Circuit breaker“). No migration:
+  Account.settings.botAutoCancel gains `maxPerHour` (5), `maxPerCustomerDay` (2), `maxOrderValue` {EUR 150, CZK 3800}
+  and, while tripped, `trippedAt` / `trippedReason` / `trippedDetail {orders, limit, error}` (order numbers only).
+  In `botCancelOrder`, under the existing account-wide `bot-cancel-cap` advisory lock (settings re-read under it):
+  after the per-order refusals, order total > the limit for its currency → 409 `not_auto_cancellable` `high_value` (no
+  trip; a currency without an entry is not limited); ShopifyOrderCancel rows of the account in the last 60 min ≥
+  maxPerHour, or in 24 h for the same order e-mail (all whitespace removed + lower-case, exactly as
+  findOrderByNumberAndEmail; compared in code over the account's 24 h rows — a SQL `contains` cannot find a stored
+  e-mail with whitespace inside, and Prisma does not escape LIKE wildcards there) ≥ maxPerCustomerDay → `tripInTx` (also takes the
+  `account-settings` lock the settings form takes): enabled=false + trip fields, audit `api.bot_cancel.tripped`
+  (system), ONE CRITICAL task `bot_cancel_tripped` „Автоматичното анулиране от бота е СПРЯНО: …“ → 409
+  `auto_cancel_tripped` + reason; later calls answer the same until re-enabled (vs `auto_cancel_disabled`). The
+  Shopify sender's `fail` / `failPrepaid` (every FAILED, incl. `prepaid_at_send`) call `tripBotCancel(…,
+  "shopify_failed")` FIRST (before the task and audit), logging `{orderCancelId}` and never throwing; a lost trip is
+  made by `healBreakerTrips` in `sweepOrderCancels`: (1) an account with botAutoCancel settings but no
+  `failuresSettledAt` (configured before the breaker) gets it once (`initFailuresSettled`, cap + settings locks) and
+  trips nothing on that sweep — no hard-coded date, so a deploy never trips on today's older failures; (2) per account
+  (groupBy first, ≤ 50 newest rows each, so a noisy account cannot crowd out others) FAILED rows of the last 24 h
+  changed after `failuresSettledAt` trip an untripped breaker or are merged into a tripped one's detail / task; the
+  trip re-checks `failuresSettledAt` under the lock (`guard`), so a re-enable meanwhile wins. `failuresSettledAt` =
+  the later of the clock and the account's newest FAILED updatedAt (Prisma sets updatedAt on the writer's clock), set on
+  a re-enable and on the first save / init. An already-tripped account gets the new order(s) added to the detail
+  (exact dedupe) and to the open task — or a new task if it was resolved by hand. Settings
+  form: two limits + editable currency rows (ISO 4217, > 0, no duplicates), red banner while tripped; OWNER only
+  (server-side `assertCan`). Decisions: saving „Включено“ clears the trip AND resolves its task; saving off keeps the
+  trip; the form must send the trip it showed (`seenTrippedAt`, required, null = none) so a newer trip is never cleared blind
+  (`tripped_meanwhile`); the settings save takes the cap lock then the settings lock (the trip's order);
+  a Shopify FAILED trips even when the owner had already turned it off (shown as tripped); the breaker is checked
+  before the daily cap; the error kind (text before the first ":") is the only part of lastError kept in the detail.
+  No Telegram from the CRM (the generic CRITICAL-alert notifier, if configured by env, is unchanged). Tests:
+  src/server/api/bot-cancel-breaker.test.ts (burst, same customer, high value EUR/CZK/no-limit, Shopify FAILED ×2 → one
+  task, re-enable, non-owner, validation, concurrency at the limit, 61 min / 25 h window edges, whitespace inside an
+  e-mail, a resolved task then a new failure) and bot-cancel-breaker-heal.test.ts (the trip throws once, the next
+  sweep trips; first-sweep initialisation then a lost trip; older than the look-back; merge into a tripped account;
+  the guard after a re-enable); bot-cancel.test.ts uses loose limits and re-enables after its FAILED cases.
+
+- 2026-12-09 Начало redesign (owner spec; done, BACKLOG P10-06): the page follows the header warehouse switcher and the sidebar company scope
+  (the ORDER's company, as on Товарителници / Справки); queries in `src/server/dashboard/`: the four time windows, COD
+  and the chart run as three statements in ONE read-only transaction (`reportQueries` in src/server/reports/sql.ts —
+  RLS + explicit accountId), index range scans per window on the new `Fulfillment (accountId, submittedAt)` and
+  `(accountId, shippedAt)` indexes (migration 20261209090000_dashboard_indexes, additive). Days are
+  the ACCOUNT's time zone (Account.timezone, default Europe/Sofia; fixes the old server-`setHours` day), DST-safe via
+  `src/lib/tz.ts` (`zonedInstant`, `zonedMsIntoDay` added). Decisions:
+  - „спрямо вчера“ = yesterday from 00:00 up to the same wall-clock time as now (clamped on DST nights).
+  - Warehouse scope: an order belongs to FHB / euShipments when it has an ACTIVE shipment (not SUBMIT_FAILED /
+    CANCELLED — the DB guard crm_fulfillment_one_active allows one per order, so an order is at one warehouse at most;
+    a live FHB + live euShipments pair cannot exist) at one of that warehouse's connections; orders not yet at any
+    warehouse count only under „Всички складове“ (hint at the foot of the page). Shipments filter by connection type.
+  - Поръчки = placed in the window, every status but CANCELLED (AWAITING_TAG and QTY_HOLD included, shown as „от тях:
+    N чакат таг · M задържани“, ICU plurals); Продадени бройки = their units — under a warehouse scope the scoped
+    shipment's FulfillmentLine quantities (the order's lines when it has no line rows); Държави = distinct countries.
+  - Товарителници = shipments with `submittedAt` in the window (set only when the warehouse ACCEPTED it, so never
+    accepted ones have none), minus inactive ones (CANCELLED = annulled AWB, SUBMIT_FAILED; a past day's count can drop
+    when an AWB is annulled later). Изпратени = `shippedAt` in the window, same active-shipment rule (not CANCELLED /
+    SUBMIT_FAILED). Куриери = distinct carriers (case-insensitive) of those handed or shipped shipments (FHB stores
+    carrier codes, euShipments names). One rule everywhere: inactive shipments never count.
+  - Наложен платеж (Днес / Вчера до HH:MM) = by shipments handed to a warehouse that day, like euShipments' "Преглед
+    наложен платеж", counted once per order: every FHB / euShipments payload carries the order's whole COD (no split
+    COD) and only one shipment per order is active, so this equals the COD board's per-shipment figure (DISTINCT ON
+    keeps it so if reships are ever allowed). The COD board's expected amount (local currency, whole units for
+    HUF/CZK), per currency, never summed across currencies (an EUR total comes with the exchange-rates work).
+  - За период (`?period=`, server-rendered; a small client select navigates): default „Последните 7 дни“ (current,
+    never empty on Monday morning). Rolling presets compare with the n days just before; тази/предната седмица with the
+    same weekdays a week earlier; този месец with the same days of the previous month (clamped to its end); предния
+    месец with the whole month before (lengths may differ by up to 3 days). A period that ends today is cut at now and
+    its previous period at the same wall-clock time. Change shown as „увеличение: +22% (+2)“ / „намаление: −20% (−117)“
+    (ok / block tokens plus ▲▼ and the word, never colour-only); previous 0 → „увеличение: +3 (преди: 0)“.
+  - Графика: last 30 days by day handed (`submittedAt`, account time zone), inline SVG (no library), token colours
+    (FHB violet, euShipments teal, total ink) in both themes; under „Всички“ one line per warehouse + total with a
+    legend and the total's value above each point (per-warehouse values in the hover tooltip and the table); with one
+    warehouse a single labelled line. Accessible: role=img + title/desc (useId ids), each series its own marker
+    (total ◆, FHB ●, euShipments ■) and dash pattern, mirrored in the legend; a visible „Покажи като таблица“
+    (<details>) data table; horizontal scroll inside the card on phones. A zone Postgres does not know (old aliases
+    such as Asia/Calcutta that Intl still accepts) falls back to Europe/Sofia for the whole page.
+  - Последни поръчки: by placedAt (desc), now INCLUDING AWAITING_TAG orders with their „Чака таг“ chip (they are
+    counted in today's orders now); same warehouse scope rule. `dashboardSummary` keeps only the attention counts.
+  - Tests: unit (periods, DST, 23:30 Sofia), DB (counts, scopes incl. member / product line / other account, FHB Joy
+    in the FHB series, reroute + partial shipment, Postgres time zone fallback) and e2e tests/e2e/home.spec.ts
+    (period select in the URL, FHB scope, chart + table). BACKLOG P10-06.
 - 2026-12-09 „Заделени“ drill-down on „Общо в складовете“ (owner request): each warehouse line of the card shows
   „заделени N“ (a link) next to „свободни“; it opens a panel under the card (?reserved=<connectionId>, the board's
   ?p= pattern) with age buckets (днес / 1–2 / 3–7 / над 7 дни, calendar days in Account.timezone), units per reason
@@ -935,6 +1014,7 @@ See SPEC.md §11.
 - P1-06 orders list (tabs with counts, search, store/country/payment filters, paging), read-only order detail,
   Начало with attention numbers, today vs yesterday KPIs, COD by currency, recent orders. E2E with synthetic
   fixtures (tests/e2e/shopify.spec.ts, seed in tools/e2e.ts).
+
 
 ## Next
 - GATE P1-G1 (owner): Shopify Dev Dashboard → create one app in the organisation that owns the stores, the scopes

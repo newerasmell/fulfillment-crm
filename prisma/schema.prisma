@@ -943,6 +943,9 @@ model Fulfillment {
   @@index([externalId(ops: raw("gin_trgm_ops"))], type: Gin)
   /// Справки (P10-04): shipments by creation date.
   @@index([accountId, createdAt])
+  /// Начало (2026-12-09): shipments handed / shipped per day.
+  @@index([accountId, submittedAt])
+  @@index([accountId, shippedAt])
 }
 
 model FulfillmentEvent {

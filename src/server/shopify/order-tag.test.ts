@@ -4,7 +4,8 @@ import type { ShopifyOrder } from "@/integrations/shopify/orders";
 import { ForbiddenError } from "@/server/auth/rbac";
 import { euTestGroup } from "@/server/eushipments/test-fixtures";
 import { checkOrder } from "@/server/checks";
-import { dashboardSummary, listOrders, orderTabCounts } from "@/server/orders";
+import { recentOrders } from "@/server/dashboard/dashboard";
+import { listOrders, orderTabCounts } from "@/server/orders";
 import { transitionOrder } from "@/server/pipeline";
 import { importShopifyOrder } from "./orders";
 import { hasStoreTag, setStoreOrderTag } from "./order-tag";
@@ -167,9 +168,9 @@ describe("Само поръчки с таг (database)", () => {
       code: "awaiting_tag",
     });
     expect(await g.db.orderCheck.count({ where: { orderId: waiting } })).toBe(0);
-    // Not on Начало either.
-    const dash = await dashboardSummary(ctx());
-    expect(dash.recent.map((r) => r.id)).not.toContain(waiting);
+    // On Начало it is listed with its status chip (owner spec 2026-12-09), and counted under „от тях: чакат таг“.
+    const recent = await recentOrders(ctx(), 100);
+    expect(recent.find((r) => r.id === waiting)?.status).toBe("AWAITING_TAG");
   });
 
   it("re-sort: a refused submit is set aside; an order with a live shipment never is", async () => {

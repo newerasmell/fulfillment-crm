@@ -32,6 +32,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ number:
           "auto_cancel_disabled",
           "Auto-cancel is turned off in the CRM; nothing changed.",
         );
+      case "tripped":
+        return apiJson(
+          {
+            error: "auto_cancel_tripped",
+            reason: r.reason,
+            message:
+              "Auto-cancel turned itself off (circuit breaker) until the owner checks and re-enables it in the CRM; " +
+              "nothing changed — notify a person.",
+          },
+          409,
+        );
       case "cap_reached":
         return apiError(
           429,

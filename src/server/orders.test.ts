@@ -165,12 +165,9 @@ describe("orders read model", () => {
     expect((await getOrder({ ...actor, companyScope: null }, bOrder!.id)).number).toBe("B-1");
   });
 
-  it("dashboard counts today's orders per scope", async () => {
+  it("dashboard attention counts follow the company scope", async () => {
     const s = await dashboardSummary({ accountId, companyScope: [a], activeCompanyId: null });
-    expect(s.today.orders).toBe(2);
-    expect(s.today.countries).toBe(2);
     expect(s.attention).toMatchObject({ review: 1, blocked: 0 });
-    expect(s.today.cod).toEqual([{ currency: "EUR", amount: 20 }]);
   });
 
   it("J / K neighbours: newer and older by when placed, in the member's scope, same-time orders by id", async () => {

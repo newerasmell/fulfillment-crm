@@ -96,3 +96,13 @@ Every task: tests written, `pnpm typecheck && pnpm lint && pnpm test` green, aud
 - [x] P10-03 Офиси, PUDO, потребители: searchable directory over the mirrored offices, pick-up points, couriers, cities, sender data.
 - [x] P10-04 Справки: orders, shipments and rates, processing times, COD, review/AI, stock — aggregate, scoped, CSV.
 - [x] P10-05 Фактури: per-order invoice fields from the FHB mirror; warehouse invoices stay in the vendor cabinets (no list API).
+- [x] P10-06 Начало redesign (owner spec 2026-12-09). Acceptance: the whole page follows the header warehouse switcher
+      (Всички / FHB / euShipments; orders not yet at any warehouse count only under „Всички“, hint on the page) and the
+      company scope, every query scoped by accountId; „Днес“ is the account-time-zone day (Account.timezone, default
+      Europe/Sofia, DST-safe; 23:30 local counts on that day) compared with yesterday up to the same time — Поръчки
+      (every status but CANCELLED: AWAITING_TAG and QTY_HOLD now count in „Поръчки“, shown as „от тях: … чакат таг ·
+      … задържани“), Продадени бройки, Товарителници (handed = submittedAt), Изпратени (shippedAt), Държави, Куриери,
+      Наложен платеж by currency Днес / Вчера (by shipments handed that day); „За период“ (тази / предната седмица,
+      последните 7 / 30 дни, този / предния месец via ?period=) with „увеличение / намаление: ±N% (±M)“; „Товарителници
+      по дни“ for 30 days as an accessible inline SVG (no library; per-warehouse lines + total under „Всички“, table
+      view); „Последни поръчки“ by placedAt. Unit, DB and e2e tests (src/server/dashboard, tests/e2e/home.spec.ts).

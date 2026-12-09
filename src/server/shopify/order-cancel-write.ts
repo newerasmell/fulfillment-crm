@@ -17,7 +17,15 @@ import {
 import { ORDER_TAGS_ADD_MUTATION, OrderTagsAddSchema, tagDelta } from "@/integrations/shopify/order-tags";
 import { logger } from "@/lib/logger";
 import { scrubText } from "@/lib/scrub";
-import { BOT_CANCEL_TASK, moneyReceived, PREPAID_TITLE_PREFIX } from "@/server/api/bot-cancel";
+import {
+  BOT_CANCEL_TASK,
+  botCancelSettingsOf,
+  getBotCancelSettings,
+  initFailuresSettled,
+  moneyReceived,
+  PREPAID_TITLE_PREFIX,
+  tripBotCancel,
+} from "@/server/api/bot-cancel";
 import { recordAudit } from "@/server/audit";
 import { systemDb, withSystemTransaction } from "@/server/db/client";
 import type { StoreClientFactory } from "@/server/fulfill/writeback";
@@ -39,6 +47,8 @@ import { shopifyClientForStore } from "@/server/shopify/store-client";
  *     3. tagsAdd cancelled-by-gorgias-bot + human-check-gorgias-ticket (only those still missing).
  * Account kill switch / global pause park the row as PAUSED. Unclear answers retry with backoff; after
  * ORDER_CANCEL_MAX_ATTEMPTS, or on a definite refusal: FAILED + a CRITICAL task „Анулирането в Shopify не мина“.
+ * Every FAILED also trips the bot's auto-cancel breaker (tripBotCancel, src/server/api/bot-cancel.ts) — first, never
+ * throwing; a trip lost there is made by the next sweep (healBreakerTrips).
  */
 
 export const ORDER_CANCEL_MAX_ATTEMPTS = 6;
@@ -118,6 +128,119 @@ async function openTask(
 }
 
 const number = (row: { order: { number: string } }) => row.order.number.replace(/^#+/, "");
+
+/** Only the error's kind goes into the breaker's detail (the text before the first ":"), never Shopify's message. */
+const errorKind = (lastError: string | null) =>
+  (lastError ?? "").split(":")[0]!.trim().slice(0, 60) || "failed";
+
+/**
+ * Circuit breaker (owner decision 2026-12-09): any bot cancel that ends FAILED in Shopify (any lastError, incl.
+ * prepaid_at_send) turns the bot's auto-cancel off until the owner re-enables it. Called right after the row is
+ * FAILED, before its task and audit; never throws — a trip lost here is made by the next sweep (healBreakerTrips).
+ */
+async function tripOnFailed(row: Pick<Row, "id" | "accountId" | "order">, lastError: string) {
+  try {
+    await tripBotCancel(row.accountId, "shopify_failed", {
+      orders: [number(row)],
+      limit: null,
+      error: errorKind(lastError),
+    });
+  } catch (err) {
+    logger.error(
+      { orderCancelId: row.id, err: scrubText((err as Error).message) },
+      "bot cancel breaker: trip failed (the next sweep retries it)",
+    );
+  }
+}
+
+/** How far back the sweep looks for FAILED rows whose trip may have been lost. */
+export const BREAKER_HEAL_LOOKBACK_MS = 24 * 60 * 60_000;
+const HEAL_ROWS_PER_ACCOUNT = 50;
+
+/**
+ * Self-healing trip (owner decision 2026-12-09), every sweep:
+ *  1. An account with bot auto-cancel settings but no `failuresSettledAt` yet (configured before the breaker existed)
+ *     gets it once (initFailuresSettled): its earlier failures are settled — nothing trips on this sweep.
+ *  2. Per account (grouped first, so one noisy account never crowds out the others), the FAILED rows of the last 24 h
+ *     changed after `failuresSettledAt` (the owner's last re-enable) mean a lost trip (a crash or a database error
+ *     between FAILED and the trip): not tripped → trip it now; already tripped → the missing orders are merged into
+ *     its detail / task. The trip re-checks `failuresSettledAt` under the lock (a re-enable meanwhile wins).
+ * Errors are logged per account, never thrown. Returns how many accounts it tripped.
+ */
+export async function healBreakerTrips(now: Date = new Date()) {
+  const db = systemDb();
+  let tripped = 0;
+  try {
+    const accounts = await db.account.findMany({ select: { id: true, settings: true } });
+    for (const a of accounts) {
+      const raw = (a.settings as Record<string, unknown> | null)?.botAutoCancel;
+      if (!raw || typeof raw !== "object" || botCancelSettingsOf(a.settings).failuresSettledAt) continue;
+      try {
+        if (await initFailuresSettled(a.id))
+          logger.info({ accountId: a.id }, "bot cancel breaker: failures settled (first sweep)");
+      } catch (err) {
+        logger.error(
+          { accountId: a.id, err: scrubText((err as Error).message) },
+          "bot cancel breaker: init failed",
+        );
+      }
+    }
+  } catch (err) {
+    logger.error({ err: scrubText((err as Error).message) }, "bot cancel breaker: init sweep failed");
+  }
+  try {
+    const lookback = new Date(now.getTime() - BREAKER_HEAL_LOOKBACK_MS);
+    const groups = await db.shopifyOrderCancel.groupBy({
+      by: ["accountId"],
+      where: { status: "FAILED", updatedAt: { gt: lookback } },
+    });
+    for (const { accountId } of groups) {
+      try {
+        const st = await getBotCancelSettings(accountId);
+        if (!st.failuresSettledAt) continue; // its init failed above: next sweep
+        const since = new Date(Math.max(lookback.getTime(), Date.parse(st.failuresSettledAt)));
+        let lost = await db.shopifyOrderCancel.findMany({
+          where: { accountId, status: "FAILED", updatedAt: { gt: since } },
+          select: { id: true, updatedAt: true, lastError: true, order: { select: { number: true } } },
+          orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+          take: HEAL_ROWS_PER_ACCOUNT,
+        });
+        if (st.trippedAt) {
+          const known = st.trippedDetail?.orders ?? [];
+          if (known.length >= 20) continue; // the detail is full: nothing more to merge
+          lost = lost.filter((r) => !known.includes(r.order.number.replace(/^#+/, "")));
+        }
+        if (!lost.length) continue;
+        lost.reverse(); // oldest first, as the orders happened
+        const newest = lost[lost.length - 1]!;
+        const newlyTripped = await tripBotCancel(
+          accountId,
+          "shopify_failed",
+          {
+            orders: lost.map((r) => r.order.number.replace(/^#+/, "")),
+            limit: null,
+            error: errorKind(newest.lastError),
+          },
+          now,
+          { failedAt: newest.updatedAt },
+        );
+        if (newlyTripped) tripped++;
+        logger.warn(
+          { accountId, orderCancelIds: lost.map((r) => r.id), newlyTripped },
+          "bot cancel breaker: lost trip healed",
+        );
+      } catch (err) {
+        logger.error(
+          { accountId, err: scrubText((err as Error).message) },
+          "bot cancel breaker: heal failed",
+        );
+      }
+    }
+  } catch (err) {
+    logger.error({ err: scrubText((err as Error).message) }, "bot cancel breaker: heal sweep failed");
+  }
+  return tripped;
+}
 
 /** The mutations for an order whose current note is `note` (DRY_RUN records exactly these). */
 function requestOf(gid: string, ticketUrl: string, note: string | null, tags: readonly string[]) {
@@ -212,6 +335,7 @@ async function run(claim: Extract<Claim, { kind: "go" }>, clients: StoreClientFa
   const fail = async (reason: string) => {
     const s = await finalize({ lastError: reason }, "FAILED");
     if (s === "FAILED") {
+      await tripOnFailed(row, reason);
       await openTask(row, {
         severity: "CRITICAL",
         title: `Анулирането в Shopify не мина: ${number(row)} — анулирайте ръчно в Shopify`,
@@ -225,6 +349,7 @@ async function run(claim: Extract<Claim, { kind: "go" }>, clients: StoreClientFa
   const failPrepaid = async () => {
     const s = await finalize({ lastError: PREPAID_AT_SEND }, "FAILED");
     if (s === "FAILED") {
+      await tripOnFailed(row, PREPAID_AT_SEND);
       await openTask(row, {
         severity: "CRITICAL",
         title: `${PREPAID_TITLE_PREFIX} Анулирана в CRM, но НЕ в Shopify: ${number(row)} — по поръчката има получени пари`,
@@ -427,7 +552,10 @@ const currentStatus = async (row: { id: string; accountId: string }) =>
   (await systemDb().shopifyOrderCancel.findFirstOrThrow({ where: { id: row.id, accountId: row.accountId } }))
     .status;
 
-/** Due rows (all accounts, worker): crashed sends back to PENDING (every step reads first), then everything ready. */
+/**
+ * Due rows (all accounts, worker): crashed sends back to PENDING (every step reads first), then everything ready; and
+ * any bot-cancel breaker trip lost after a FAILED is made (healBreakerTrips).
+ */
 export async function sweepOrderCancels(now: Date = new Date(), limit = 100) {
   const db = systemDb();
   const stale = await db.shopifyOrderCancel.updateMany({
@@ -445,5 +573,6 @@ export async function sweepOrderCancels(now: Date = new Date(), limit = 100) {
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: limit,
   });
-  return { stale: stale.count, ready: ready.map((r) => r.id) };
+  const tripped = await healBreakerTrips(now);
+  return { stale: stale.count, ready: ready.map((r) => r.id), tripped };
 }

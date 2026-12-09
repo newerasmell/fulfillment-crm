@@ -30,6 +30,7 @@ import { importShopifyOrder } from "@/server/shopify/orders";
 import {
   BOT_CANCEL_TASK,
   botCancelSettingsOf,
+  getBotCancelSettings,
   isGorgiasTicketUrl,
   moneyReceived,
   PREPAID_REFUSAL_TELEGRAM_NOTE,
@@ -43,6 +44,8 @@ import { createApiKey, resetRateLimits } from "./keys";
 // Synthetic data only; Shopify is a mock — nothing calls a real store.
 
 const TICKET = "https://example-support.gorgias.com/app/ticket/123456";
+/** Breaker limits out of the way for the tests that are not about it (bot-cancel-breaker.test.ts is). */
+const LOOSE = { maxPerHour: 500, maxPerCustomerDay: 100, maxOrderValue: {}, seenTrippedAt: null };
 
 describe("bot cancel: pure parts", () => {
   it("only https Gorgias ticket links", () => {
@@ -115,11 +118,19 @@ describe("bot cancel: pure parts", () => {
     expect(refusalOf({ ...o, shipments: 1 })).toBe("has_shipment");
     expect(refusalOf({ ...o, status: "FULFILLED_EXTERNALLY" })).toBe("has_shipment");
     expect(refusalOf({ ...o, shopify: false })).toBe("not_shopify");
-    expect(botCancelSettingsOf({})).toEqual({ enabled: false, dailyCap: 20 });
-    expect(botCancelSettingsOf({ botAutoCancel: { enabled: "yes", dailyCap: -1 } })).toEqual({
+    const defaults = {
       enabled: false,
       dailyCap: 20,
-    });
+      maxPerHour: 5,
+      maxPerCustomerDay: 2,
+      maxOrderValue: { EUR: 150, CZK: 3800 },
+      trippedAt: null,
+      trippedReason: null,
+      trippedDetail: null,
+      failuresSettledAt: null,
+    };
+    expect(botCancelSettingsOf({})).toEqual(defaults);
+    expect(botCancelSettingsOf({ botAutoCancel: { enabled: "yes", dailyCap: -1 } })).toEqual(defaults);
     expect(shopifySideOf("SENT")).toBe("done");
     expect(shopifySideOf("SENDING")).toBe("pending");
     expect(shopifySideOf("DRY_RUN_RECORDED")).toBe("dry_run");
@@ -178,6 +189,14 @@ describe("bot cancel (database, mocked Shopify)", () => {
   const rowOf = (orderId: string) =>
     g.db.shopifyOrderCancel.findUniqueOrThrow({
       where: { accountId_orderId: { accountId: g.accountId, orderId } },
+    });
+  /** The owner re-enables after a trip, having seen it (the form sends the trip it showed). */
+  const reenable = async () =>
+    saveBotCancelSettings(g.owner, {
+      enabled: true,
+      dailyCap: 100,
+      ...LOOSE,
+      seenTrippedAt: (await getBotCancelSettings(g.accountId)).trippedAt,
     });
   const tasks = (orderId: string, kind = BOT_CANCEL_TASK) =>
     g.db.alert.findMany({ where: { entityId: orderId, kind } });
@@ -246,11 +265,17 @@ describe("bot cancel (database, mocked Shopify)", () => {
     key = (await createApiKey(g.owner, { name: "Bot", scopes: ["orders:read", "orders:cancel"] })).key;
     readKey = (await createApiKey(g.owner, { name: "Read", scopes: ["orders:read"] })).key;
   });
-  beforeEach(() => {
+  beforeEach(async () => {
     resetRateLimits();
     resetFailedAuth();
     calls.length = 0;
     behaviour = {};
+    // A FAILED Shopify cancel in an earlier test trips the breaker: the owner turns it back on.
+    const a = await g.db.account.findUniqueOrThrow({
+      where: { id: g.accountId },
+      select: { settings: true },
+    });
+    if (botCancelSettingsOf(a.settings).trippedAt) await reenable();
   });
 
   it("only an OWNER creates a cancel key or changes the switch; a key without the scope gets 403", async () => {
@@ -261,7 +286,7 @@ describe("bot cancel (database, mocked Shopify)", () => {
       /api.writeKeys/,
     );
     await expect(createApiKey(admin, { name: "read ok", scopes: ["orders:read"] })).resolves.toBeTruthy();
-    await expect(saveBotCancelSettings(admin, { enabled: true, dailyCap: 5 })).rejects.toThrow(
+    await expect(saveBotCancelSettings(admin, { enabled: true, dailyCap: 5, ...LOOSE })).rejects.toThrow(
       /api.writeKeys/,
     );
     const o = await order();
@@ -274,7 +299,7 @@ describe("bot cancel (database, mocked Shopify)", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ error: "auto_cancel_disabled" });
     expect((await g.db.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("READY");
-    await saveBotCancelSettings(g.owner, { enabled: true, dailyCap: 100 });
+    await saveBotCancelSettings(g.owner, { enabled: true, dailyCap: 100, ...LOOSE });
     expect(
       await g.db.auditLog.count({ where: { action: "api.bot_cancel.settings", userId: g.owner.userId } }),
     ).toBe(1);
@@ -299,7 +324,7 @@ describe("bot cancel (database, mocked Shopify)", () => {
     ])
       expect((await post(o.number, body(o.email, { ticket_url: bad }))).status, bad).toBe(400);
     const other = await euTestGroup("botcancel-other");
-    await saveBotCancelSettings(other.owner, { enabled: true, dailyCap: 100 });
+    await saveBotCancelSettings(other.owner, { enabled: true, dailyCap: 100, ...LOOSE });
     const otherKey = (await createApiKey(other.owner, { name: "Other", scopes: ["orders:cancel"] })).key;
     expect((await post(o.number, body(o.email), otherKey)).status).toBe(404);
     expect((await g.db.order.findUniqueOrThrow({ where: { id: o.id } })).status).toBe("READY");
@@ -469,7 +494,7 @@ describe("bot cancel (database, mocked Shopify)", () => {
 
   it("daily cap per account: 429 daily_cap_reached, nothing changes", async () => {
     const today = await g.db.shopifyOrderCancel.count();
-    await saveBotCancelSettings(g.owner, { enabled: true, dailyCap: today + 1 });
+    await saveBotCancelSettings(g.owner, { enabled: true, dailyCap: today + 1, ...LOOSE });
     const a = await order();
     const b = await order();
     expect((await post(a.number, body(a.email))).status).toBe(202);
@@ -479,7 +504,7 @@ describe("bot cancel (database, mocked Shopify)", () => {
     expect((await g.db.order.findUniqueOrThrow({ where: { id: b.id } })).status).toBe("READY");
     // A repeat for an order already cancelled is still answered (no cap).
     expect((await post(a.number, body(a.email))).status).toBe(200);
-    await saveBotCancelSettings(g.owner, { enabled: true, dailyCap: 100 });
+    await saveBotCancelSettings(g.owner, { enabled: true, dailyCap: 100, ...LOOSE });
   });
 
   it("bot cancel vs an approve of the same order at the same moment: exactly one wins", async () => {
@@ -582,6 +607,13 @@ describe("bot cancel (database, mocked Shopify)", () => {
     expect(t!.title.startsWith("ПЛАТЕНА - ВАЖНО!")).toBe(true);
     expect(t!.body).toContain("НЕ е анулирана в Shopify");
     expect(shop.get(a.gid)!.cancelledAt).toBeNull();
+    // The FAILED tripped the breaker (bot-cancel-breaker.test.ts): the owner turns it back on.
+    const blocked = await order();
+    expect(await (await post(blocked.number, body(blocked.email))).json()).toMatchObject({
+      error: "auto_cancel_tripped",
+      reason: "shopify_failed",
+    });
+    await reenable();
 
     // The CRM order turned PREPAID after the bot's cancel (a person corrected it): same outcome.
     const b = await order();
@@ -666,6 +698,7 @@ describe("bot cancel (database, mocked Shopify)", () => {
     const [t] = await tasks(a.id, ORDER_CANCEL_FAILED_TASK);
     expect(t).toMatchObject({ severity: "CRITICAL" });
     expect(t!.title).toBe(`Анулирането в Shopify не мина: ${a.number} — анулирайте ръчно в Shopify`);
+    await reenable(); // the FAILED tripped the breaker
 
     const b = await order();
     await post(b.number, body(b.email));

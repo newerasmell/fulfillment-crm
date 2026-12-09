@@ -115,8 +115,8 @@ every case (cancelled or not).
   Shopify exactly as given.
 - `reason` (optional, ≤ 200): kept in the CRM only.
 - Key scope `orders:cancel` (else `403`). Only an OWNER creates such a key; only an OWNER turns the feature on and sets
-  the daily cap (Настройки → API ключове → „Автоматично анулиране от бота“; off by default, cap 20). Both are in the
-  audit log.
+  the daily cap and the [circuit breaker](#circuit-breaker)'s limits (Настройки → API ключове → „Автоматично анулиране
+  от бота“; off by default, cap 20). All are in the audit log.
 
 Answers:
 
@@ -125,6 +125,7 @@ Answers:
 | `202` | `{"status": "cancelled_in_crm", "shopify": "pending", "prepaid": false, "order_number": "…", "telegram_note": null}` | cancelled in the CRM now; Shopify follows within minutes (`prepaid` is always `false` and `telegram_note` always `null` here — kept for compatibility) |
 | `200` | the same shape | a repeat: this bot already cancelled the order — nothing changed, no second task, the cap is not counted again; `shopify` is the current state |
 | `409` | `{"error": "auto_cancel_disabled"}` | the owner has not turned it on — nothing changed |
+| `409` | `{"error": "auto_cancel_tripped", "reason": "hourly_burst" \| "same_customer" \| "shopify_failed", "message": "…"}` | the [circuit breaker](#circuit-breaker) turned auto-cancel off (this call or an earlier one) — nothing changed; only notify a person. Answered for every call until the owner re-enables it |
 | `409` | `{"error": "not_auto_cancellable", "reason": "…", "cancel": {…}, "telegram_note": null}` | not cancelled; `cancel` is the GET's `cancel` object. Only notify a person (for `prepaid`, paste `telegram_note`) |
 | `429` | `{"error": "daily_cap_reached"}` | the account's limit of bot cancels for today (the account's time zone) is used up — nothing changed |
 | `404` | `{"error": "not_found"}` | no order with this number **and** e-mail |
@@ -136,7 +137,9 @@ review / address edit, COD or payment change, phone waiver, warehouse or product
 asked for, any change a person made that is in the audit log) · `has_shipment` (a shipment exists, or it was shipped
 outside the CRM) · `not_shopify` (not a Shopify order) · `ambiguous` (the number and e-mail fit more than one order,
 e.g. in two stores — none is cancelled; `cancel` is `null`) · `prepaid` (owner change 2026-12-09: an order paid in
-advance is **never** auto-cancelled — a person cancels it and refunds the money in Shopify). For every other reason
+advance is **never** auto-cancelled — a person cancels it and refunds the money in Shopify) · `high_value` (the order
+total is above the owner's limit for its currency — see [Circuit breaker](#circuit-breaker); does not turn the feature
+off). For every other reason
 `cancel` describes exactly the order that was refused. A refusal writes nothing: no task, no cap used.
 
 `prepaid` = any money was received for the order: the CRM's payment method is PREPAID (not cash on delivery — the
@@ -145,7 +148,38 @@ paid (gift card, deposit: the COD amount is below the total, or Shopify's outsta
 `not_auto_cancellable` refusal of such an order — whatever its reason, e.g. `on_hold` — carries `telegram_note`,
 exactly „ПЛАТЕНА - ВАЖНО! Поръчката е предплатена — не е анулирана автоматично. Служител трябва да я прегледа, да я
 анулира и да върне парите с refund в Shopify.“ — paste it into the Telegram message verbatim. Other answers
-(`auto_cancel_disabled`, `daily_cap_reached`, `ambiguous`, an unpaid order) have `telegram_note: null`.
+(`auto_cancel_disabled`, `auto_cancel_tripped`, `daily_cap_reached`, `ambiguous`, an unpaid order) have no / a null
+`telegram_note`.
+
+### Circuit breaker
+
+Owner decision 2026-12-09. Limits are set by the OWNER in the same form (Настройки → API ключове → „Автоматично
+анулиране от бота“), audit-logged; defaults in brackets:
+
+| rule | limit | what happens |
+| --- | --- | --- |
+| Hourly burst | `maxPerHour` (5), 1–500 | more than this many successful bot cancels in the last 60 minutes: call number limit + 1 (the 6th with defaults) is refused `409 auto_cancel_tripped`, reason `hourly_burst`, and auto-cancel **turns itself off** |
+| Same customer | `maxPerCustomerDay` (2), 1–100 | more than this many bot cancels for the same order e-mail (whitespace removed, case-insensitive — as the order lookup compares it) in 24 hours: call number limit + 1 (the 3rd with defaults) is refused, reason `same_customer`, and it turns off |
+| Shopify failure | — | any bot cancel ending FAILED in Shopify (any error, incl. `prepaid_at_send`): it turns off, reason `shopify_failed` (the cancel in the CRM stands; its own CRITICAL task says what to do in Shopify) |
+| High value | `maxOrderValue` per currency (`EUR` 150, `CZK` 3800 ≈ 300 BGN) | order total (its own currency) **above** the limit: `409 not_auto_cancellable`, reason `high_value` — per order, does **not** turn it off. A currency without an entry is **not limited**; the owner adds / edits / removes currency rows (ISO 4217, 3 upper-case letters, amount > 0) |
+
+"Successful bot cancels" = the CRM's ShopifyOrderCancel rows (one per bot cancel) created in the window for the
+account, whatever Shopify did with them since. The counts and the decision are taken under the same account-wide lock
+as the daily cap: two calls at once never go over a limit. Checked after every per-order refusal (a refused order
+never counts or trips), before the daily cap.
+
+When it trips: `enabled` is set to false with `trippedAt`, `trippedReason` and a short detail (order numbers only,
+never the e-mail), the audit log gets `api.bot_cancel.tripped` (system), and ONE CRITICAL task „Автоматичното анулиране
+от бота е СПРЯНО: <причина>“ opens listing the orders (a later failure while it is off adds its order to the same
+task, or opens a new one if that task was already resolved by hand). A trip lost after a Shopify failure (a crash or a
+database error in between) is made by the sender's next sweep (every minute): any FAILED row changed within the last
+24 h and since the owner's last re-enable trips a breaker that is not tripped (or is merged into the detail / task of
+one that is). An account configured before the breaker existed has no "last re-enable" yet: its first sweep records
+one (now) — failures before it are settled and trip nothing — and the rule applies from then on. Every call then answers `409 auto_cancel_tripped` with the trip's `reason` (vs `auto_cancel_disabled` when the
+owner simply turned it off). The settings page shows a red banner (reason, when, orders). Only the OWNER re-enables it:
+tick „Включено“ and „Запази“ — that clears the trip and resolves the task (the form always sends the trip it showed — none
+included — and a trip newer than that is not cleared blind: `tripped_meanwhile`, refresh first). The CRM never messages Telegram about it; that stays the bot's job (a `409` is the
+bot's cue to notify a person).
 
 What the "employee working" check cannot see: anything done **directly in Shopify admin** (a staff member's tag, a
 hold, an edit, a note there) — only what people did in the CRM counts. And a small window: an action in the CRM that
