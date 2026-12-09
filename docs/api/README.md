@@ -1,13 +1,16 @@
-# Read-only API (stock and order status)
+# Support API (stock, order status, the bot's auto-cancel)
 
-For outside tools that must **read** CRM data, first of all the support AI bot (Gorgias + n8n Cloud). Nothing is
-written through this API, and no answer carries customer data (name, address, phone, e-mail, payment).
+For outside tools that must **read** CRM data, first of all the support AI bot (Gorgias + n8n Cloud). Everything is
+read-only except one write: the bot's **auto-cancel** of a not-yet-approved order (`POST /orders/{number}/cancel`,
+scope `orders:cancel`, off until the owner turns it on — see [below](#auto-cancel-by-the-support-bot)). No answer
+carries customer data (name, address, phone, e-mail, payment).
 
 - **Base URL:** `https://<your CRM host>/api/v1` (production: the Render web service URL).
 - **OpenAPI 3.1:** `GET /api/v1/openapi.json` (public, describes the API only).
 - **Auth:** `Authorization: Bearer <key>` or `X-API-Key: <key>`. Keys are created and revoked in the CRM:
   Настройки → **API ключове** (OWNER / ADMIN). A key is shown once at creation; only its SHA-256 is stored. Each key
-  has its scopes: `stock:read`, `orders:read`. Revoking works at once.
+  has its scopes: `stock:read`, `orders:read`, `orders:cancel` (the one write; only an OWNER can create such a key — it
+  starts `crm_rw_`, read keys `crm_ro_`). Revoking works at once.
 - **Limits:** 120 requests per minute per key (`429` + `Retry-After` above that); 30 failed logins per minute per
   client IP (the address Render's proxy saw, as the CRM login reads it: `TRUSTED_PROXY_HOPS`, default 1 — confirm it
   once against the web log's "login request" line; then `429` for a minute). A live key is never blocked by its
@@ -16,7 +19,7 @@ written through this API, and no answer carries customer data (name, address, ph
 - **Exact lookups:** SKUs and order numbers are matched exactly (case-insensitive); `%` and `_` are plain characters,
   never wildcards. Order numbers may contain letters, digits and `- . _ /` (`#` in front is optional).
 - **Errors:** `{"error": "...", "message": "..."}` with `400` (bad parameters), `401` (missing / unknown / revoked
-  key), `403` (key without this scope), `404` (no product / order), `429` (limit), `500`.
+  key), `403` (key without this scope), `404` (no product / order), `409` (auto-cancel refused), `429` (limit), `500`.
 
 ## Stock
 
@@ -67,10 +70,12 @@ unlocks tracking. Without the e-mail, `tracking_numbers` is empty; the status, l
 no dates; never a fulfillment the CRM itself wrote; `warehouse_status_raw`: the warehouse's own status as it reports
 it, e.g. FHB `pending`, euShipments `Awaiting pickup` — `null` before its first report; `warehouse_status_at`: since
 when it has had that status; `warehouse_cancellable`: the parcel can still be stopped),
-`cancel` (`possible`, `needs_warehouse_cancel`, `cancelled_in_shopify`, `reason`), `updated_at`. When the number repeats across stores, the most recent (matching) order is returned and
+`cancel` (`possible`, `needs_warehouse_cancel`, `cancelled_in_shopify`, `reason`, `bot_cancelled` — the support bot
+cancelled it through `POST /orders/{number}/cancel`), `updated_at`. When the number repeats across stores, the most recent (matching) order is returned and
 `other_orders_with_this_number` says how many others exist.
 
-**Stopping an order (`cancel`).** Read-only: the API never cancels anything.
+**Stopping an order (`cancel`).** Read-only: GET never cancels anything (the bot's own cancel of a not-yet-approved
+order is the separate `POST /orders/{number}/cancel` below).
 
 - `possible: true, needs_warehouse_cancel: false` (`not_sent_yet`): nothing has left the CRM — cancelling the order in
   Shopify is enough. The CRM never sends an order once it has seen it cancelled there (`cancelled_in_shopify: true`,
@@ -90,6 +95,83 @@ when it has had that status; `warehouse_cancellable`: the parcel can still be st
 `reserved` (at the warehouse, or with us and reserved) · `awaiting_stock` (this line waits for stock —
 „Липсващи артикули“) · `on_hold` · `unknown` (the warehouse's status is not known). `expected_ship_date` is `null`: no
 warehouse gives a date before dispatch.
+
+## Auto-cancel by the support bot
+
+Owner decision 2026-12-08: when a customer asks to cancel, the bot may cancel the order itself — **only while nobody
+in the CRM has approved it or worked on it**. It sends its own Telegram message for a person to review the ticket in
+every case (cancelled or not).
+
+`POST /orders/{number}/cancel` with a JSON body:
+
+```json
+{ "email": "<the order's e-mail>", "ticket_url": "https://<account>.gorgias.com/app/ticket/<id>", "reason": "optional" }
+```
+
+- `email` (required): compared on the server like the GET's check, never returned; a mismatch is a `404`.
+- `ticket_url` (required): `https`, host ending with `.gorgias.com`, at most 300 characters, no spaces, backslashes
+  or control characters, no user / password / port, and given exactly in its normalised form (what `new URL(x).href`
+  gives back — e.g. a lower-case host, a `/` after a bare host); anything else is a `400`. It is stored and sent to
+  Shopify exactly as given.
+- `reason` (optional, ≤ 200): kept in the CRM only.
+- Key scope `orders:cancel` (else `403`). Only an OWNER creates such a key; only an OWNER turns the feature on and sets
+  the daily cap (Настройки → API ключове → „Автоматично анулиране от бота“; off by default, cap 20). Both are in the
+  audit log.
+
+Answers:
+
+| HTTP | body | meaning |
+| --- | --- | --- |
+| `202` | `{"status": "cancelled_in_crm", "shopify": "pending", "prepaid": false, "order_number": "…", "telegram_note": null}` | cancelled in the CRM now; Shopify follows within minutes (`prepaid` is always `false` and `telegram_note` always `null` here — kept for compatibility) |
+| `200` | the same shape | a repeat: this bot already cancelled the order — nothing changed, no second task, the cap is not counted again; `shopify` is the current state |
+| `409` | `{"error": "auto_cancel_disabled"}` | the owner has not turned it on — nothing changed |
+| `409` | `{"error": "not_auto_cancellable", "reason": "…", "cancel": {…}, "telegram_note": null}` | not cancelled; `cancel` is the GET's `cancel` object. Only notify a person (for `prepaid`, paste `telegram_note`) |
+| `429` | `{"error": "daily_cap_reached"}` | the account's limit of bot cancels for today (the account's time zone) is used up — nothing changed |
+| `404` | `{"error": "not_found"}` | no order with this number **and** e-mail |
+| `400` | `{"error": "bad_request"}` | missing / bad `email` or `ticket_url` |
+
+Refusal `reason`s: `already_cancelled` (cancelled in the CRM or in Shopify) · `approved` (approved or further along) ·
+`on_hold` (held by a person, or held for its quantity) · `employee_working` (an employee has touched it: a status change,
+review / address edit, COD or payment change, phone waiver, warehouse or product choice, a comment, a tag a person
+asked for, any change a person made that is in the audit log) · `has_shipment` (a shipment exists, or it was shipped
+outside the CRM) · `not_shopify` (not a Shopify order) · `ambiguous` (the number and e-mail fit more than one order,
+e.g. in two stores — none is cancelled; `cancel` is `null`) · `prepaid` (owner change 2026-12-09: an order paid in
+advance is **never** auto-cancelled — a person cancels it and refunds the money in Shopify). For every other reason
+`cancel` describes exactly the order that was refused. A refusal writes nothing: no task, no cap used.
+
+`prepaid` = any money was received for the order: the CRM's payment method is PREPAID (not cash on delivery — the
+store's COD gateway list, or a person's COD change; an unpaid non-COD order counts too), **or** a COD order is partly
+paid (gift card, deposit: the COD amount is below the total, or Shopify's outstanding amount is below the total). Every
+`not_auto_cancellable` refusal of such an order — whatever its reason, e.g. `on_hold` — carries `telegram_note`,
+exactly „ПЛАТЕНА - ВАЖНО! Поръчката е предплатена — не е анулирана автоматично. Служител трябва да я прегледа, да я
+анулира и да върне парите с refund в Shopify.“ — paste it into the Telegram message verbatim. Other answers
+(`auto_cancel_disabled`, `daily_cap_reached`, `ambiguous`, an unpaid order) have `telegram_note: null`.
+
+What the "employee working" check cannot see: anything done **directly in Shopify admin** (a staff member's tag, a
+hold, an edit, a note there) — only what people did in the CRM counts. And a small window: an action in the CRM that
+does not change the order row itself (e.g. a comment, „Потвърди“ in „Липсващи артикули“) landing in the same instant
+as the bot's call can come just after the bot's check; the order is then already cancelled and the person sees it as
+cancelled. An approve, hold or any status change never races it (both take the order's row lock).
+
+`shopify`: `pending` (queued or waiting for Shopify to confirm) · `done` · `dry_run` (the store only records writes:
+nothing was cancelled in Shopify — a person does it; the CRM opened a task) · `not_sent` (the store is read-only for
+the CRM; same) · `failed` (Shopify refused; a person cancels it there — CRITICAL task „Анулирането в Shopify не мина“;
+or money turned out to be received just before the cancel — the CRM order became PREPAID/partly paid, or Shopify
+reports a received amount — then the cancel is **not sent**, lastError `prepaid_at_send`, and a CRITICAL task
+„ПЛАТЕНА - ВАЖНО! Анулирана в CRM, но НЕ в Shopify: …“: a person reviews, cancels in Shopify and refunds).
+
+**Money: the API never refunds.** A payment only authorized (not captured) counts as not received: Shopify voids the authorization on cancel. In Shopify the order is cancelled with `refundMethod: {originalPaymentMethodsRefund:
+false}` (Shopify's documented "cancel without refunding"; an only-authorized payment is voided by Shopify anyway),
+restocked, reason `CUSTOMER`, the customer notified. Paid and partly paid orders are refused before anything happens
+(above) and checked again right before the Shopify cancel (`prepaid_at_send`); the no-refund setting stays as a last
+safety net.
+
+In the CRM: the order moves to CANCELLED (timeline: cause `bot_cancel`, source `api.bot_cancel`, the ticket link as
+the reason), a task „Анулирана от Gorgias бот: <number> — прегледайте тикета“ with the ticket link opens (WARNING),
+and the cancel is in the audit log. In Shopify (store mode
+„Записване в Shopify“ LIVE): the order is cancelled, the ticket link goes into the cancel's staff note and is appended
+as a line to the order note (the customer's note is kept; never twice), and the tags `cancelled-by-gorgias-bot` and
+`human-check-gorgias-ticket` are added (Shopify's API cannot write timeline comments).
 
 ## n8n
 

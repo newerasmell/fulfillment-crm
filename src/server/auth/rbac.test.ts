@@ -11,6 +11,7 @@ const EXPECTED: Record<Permission, string> = {
   "members.manage": "11000",
   "members.grantOwner": "10000",
   "credentials.write": "11000",
+  "api.writeKeys": "10000",
   "stores.manage": "11000",
   "stores.raiseMode": "10000",
   "stores.archive": "10000",

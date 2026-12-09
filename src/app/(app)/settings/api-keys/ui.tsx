@@ -2,17 +2,21 @@
 
 import { useState, useTransition } from "react";
 import { useTranslations } from "next-intl";
-import { createApiKeyAction, revokeApiKeyAction } from "@/app/actions/api-keys";
+import { createApiKeyAction, revokeApiKeyAction, saveBotCancelSettingsAction } from "@/app/actions/api-keys";
 import { ConfirmButton } from "@/components/ui/ConfirmButton";
 import { buttonCls, ghostButtonCls, inputCls, labelCls } from "@/components/ui/form";
 
-const SCOPES = ["stock:read", "orders:read"] as const;
+const READ_SCOPES = ["stock:read", "orders:read"] as const;
+/** Cancels orders (the support bot's auto-cancel): offered to an OWNER only, never ticked by default. */
+const WRITE_SCOPES = ["orders:cancel"] as const;
+type Scope = (typeof READ_SCOPES)[number] | (typeof WRITE_SCOPES)[number];
 
 /** A new key: shown ONCE here (to paste into the tool's secure field), never again. */
-export function CreateApiKeyForm() {
+export function CreateApiKeyForm({ owner }: { owner: boolean }) {
   const t = useTranslations("apiKeys");
+  const SCOPES: readonly Scope[] = owner ? [...READ_SCOPES, ...WRITE_SCOPES] : READ_SCOPES;
   const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<string[]>([...SCOPES]);
+  const [scopes, setScopes] = useState<string[]>([...READ_SCOPES]);
   const [key, setKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +31,7 @@ export function CreateApiKeyForm() {
           start(async () => {
             setError(null);
             setCopied(false);
-            const r = await createApiKeyAction({ name, scopes: scopes as (typeof SCOPES)[number][] });
+            const r = await createApiKeyAction({ name, scopes: scopes as Scope[] });
             if ("error" in r)
               return setError(t(`error.${r.error === "forbidden" ? "forbidden" : "invalid"}`));
             setKey(r.key);
@@ -120,5 +124,74 @@ export function RevokeApiKey({ id, name }: { id: string; name: string }) {
         if ("error" in r) window.alert(t("error.revoke"));
       }}
     />
+  );
+}
+
+/** „Автоматично анулиране от бота“: on / off and the daily cap (OWNER changes it; others only see it). */
+export function BotCancelSettingsForm(props: { owner: boolean; enabled: boolean; dailyCap: number }) {
+  const t = useTranslations("apiKeys.botCancel");
+  const [enabled, setEnabled] = useState(props.enabled);
+  const [cap, setCap] = useState(String(props.dailyCap));
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = useTransition();
+  const capNum = Number(cap);
+  const capOk = Number.isInteger(capNum) && capNum >= 1 && capNum <= 500;
+  return (
+    <form
+      className="flex flex-col gap-3"
+      aria-label={t("title")}
+      data-testid="bot-cancel-settings"
+      onSubmit={(e) => {
+        e.preventDefault();
+        start(async () => {
+          setMsg(null);
+          const r = await saveBotCancelSettingsAction({ enabled, dailyCap: capNum });
+          setMsg(
+            "error" in r
+              ? { ok: false, text: t(r.error === "forbidden" ? "forbidden" : "invalid") }
+              : { ok: true, text: t("saved") },
+          );
+        });
+      }}
+    >
+      <h2 className="m-0 text-base font-semibold">{t("title")}</h2>
+      <p className="m-0 text-sm text-muted">{t("intro")}</p>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="size-4 accent-[var(--color-accent)]"
+          checked={enabled}
+          disabled={!props.owner}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
+        {t("enabled")}
+      </label>
+      <label className={labelCls}>
+        {t("dailyCap")}
+        <input
+          type="number"
+          min={1}
+          max={500}
+          className={`${inputCls} w-32`}
+          value={cap}
+          disabled={!props.owner}
+          onChange={(e) => setCap(e.target.value)}
+        />
+      </label>
+      {props.owner ? (
+        <div>
+          <button type="submit" className={buttonCls} disabled={pending || !capOk}>
+            {t("save")}
+          </button>
+        </div>
+      ) : (
+        <p className="m-0 text-sm text-muted">{t("ownerOnly")}</p>
+      )}
+      {msg && (
+        <p className={`m-0 text-sm ${msg.ok ? "" : "text-block"}`} role={msg.ok ? "status" : "alert"}>
+          {msg.text}
+        </p>
+      )}
+    </form>
   );
 }

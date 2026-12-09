@@ -7,14 +7,19 @@ import { accountDb, systemDb } from "@/server/db/client";
 import type { ScopedActor } from "@/server/stores";
 
 /**
- * Read-only API keys (owner request 2026-12-01: the support bot in Gorgias / n8n reads stock and order status).
+ * API keys (owner request 2026-12-01: the support bot in Gorgias / n8n reads stock and order status).
  *  - A key is 32 random bytes; only its SHA-256 is stored (a key is never shown again after creation, never logged).
- *  - Each key reads ONLY: "stock:read" (GET /api/v1/stock…), "orders:read" (GET /api/v1/orders/…). Nothing writes.
+ *  - Scopes: "stock:read" (GET /api/v1/stock…), "orders:read" (GET /api/v1/orders/…) and the one write,
+ *    "orders:cancel" (POST /api/v1/orders/{number}/cancel — the support bot's auto-cancel of a not-yet-approved order,
+ *    owner decision 2026-12-08). Only an OWNER may create a key with a write scope; such a key starts "crm_rw_".
  *  - Revoked at once by an OWNER / ADMIN; revoked keys stay listed as history. Creation and revocation are audited.
  */
-export const API_SCOPES = ["stock:read", "orders:read"] as const;
+export const API_SCOPES = ["stock:read", "orders:read", "orders:cancel"] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
+/** Scopes that change something: only an OWNER may give them to a key. */
+export const WRITE_SCOPES: readonly ApiScope[] = ["orders:cancel"];
 const KEY_PREFIX = "crm_ro_";
+const WRITE_KEY_PREFIX = "crm_rw_";
 
 export const hashApiKey = (key: string) => createHash("sha256").update(key, "utf8").digest("hex");
 
@@ -27,12 +32,16 @@ export const CreateApiKeyInput = z.object({
 export async function createApiKey(actor: ScopedActor, raw: z.input<typeof CreateApiKeyInput>) {
   assertCan(actor.role, "credentials.write");
   const input = CreateApiKeyInput.parse(raw);
-  const key = `${KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+  const writes = input.scopes.some((s) => WRITE_SCOPES.includes(s));
+  // ADMIN keeps creating read keys; a key that cancels orders is the owner's decision.
+  if (writes) assertCan(actor.role, "api.writeKeys");
+  const prefix = writes ? WRITE_KEY_PREFIX : KEY_PREFIX;
+  const key = `${prefix}${randomBytes(32).toString("base64url")}`;
   const row = await accountDb(actor.accountId).apiKey.create({
     data: {
       accountId: actor.accountId,
       name: input.name,
-      prefix: key.slice(0, KEY_PREFIX.length + 6),
+      prefix: key.slice(0, prefix.length + 6),
       keyHash: hashApiKey(key),
       scopes: [...new Set(input.scopes)],
       createdById: actor.userId,
@@ -98,7 +107,7 @@ export function keyFromHeaders(h: Headers): string | null {
   const auth = h.get("authorization");
   const bearer = auth && /^Bearer\s+(\S+)$/i.exec(auth.trim())?.[1];
   const key = (bearer || h.get("x-api-key") || "").trim();
-  return key.startsWith(KEY_PREFIX) && key.length <= 128 ? key : null;
+  return (key.startsWith(KEY_PREFIX) || key.startsWith(WRITE_KEY_PREFIX)) && key.length <= 128 ? key : null;
 }
 
 /** A live key's caller, or null (unknown or revoked: 401). Looked up by its hash only. */

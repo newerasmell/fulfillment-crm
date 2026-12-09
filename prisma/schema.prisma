@@ -226,6 +226,7 @@ model Account {
   orderStockWaits           OrderStockWait[]
   orderPhoneWaivers         OrderPhoneWaiver[]
   shopifyTagWrites          ShopifyTagWrite[]
+  shopifyOrderCancels       ShopifyOrderCancel[]
   alertNotes                AlertNote[]
   alertNotifications        AlertNotification[]
   reviewReasonCodes         ReviewReasonCode[]
@@ -474,6 +475,7 @@ model Store {
   orders               Order[]
   writeBacks           ShopifyWriteBack[]
   tagWrites            ShopifyTagWrite[]
+  orderCancels         ShopifyOrderCancel[]
   locations            StoreLocation[]
   inventoryLevels      ShopifyInventoryLevel[]
   inventoryPushes      InventoryPush[]
@@ -843,6 +845,8 @@ model Order {
   stockWait         OrderStockWait?
   phoneWaiver       OrderPhoneWaiver?
   tagWrites         ShopifyTagWrite[]
+  /// Cancelled by the support bot (POST /api/v1/orders/{number}/cancel): the Shopify cancel to send.
+  botCancel         ShopifyOrderCancel?
   warehouseChoice   OrderWarehouseChoice?
   codOverride       OrderCodOverride?
   reroutes          OrderReroute[]
@@ -2924,6 +2928,49 @@ model ShopifyTagWrite {
   @@index([status, nextAttemptAt])
 }
 
+/// The support bot's auto-cancel of a not-yet-approved order (owner decision 2026-12-08, POST
+/// /api/v1/orders/{number}/cancel; docs/api/README.md). The order is CANCELLED in the CRM at once (cause bot_cancel);
+/// this row is the Shopify side, sent by src/server/shopify/order-cancel-write.ts under the store's writeBackMode:
+/// orderCancel (no refund, restock, notify the customer, the ticket link in staffNote), the ticket link appended to
+/// the order note, then the tags cancelled-by-gorgias-bot + human-check-gorgias-ticket. One row per order.
+model ShopifyOrderCancel {
+  id                String          @id @default(cuid())
+  accountId         String
+  storeId           String
+  orderId           String
+  /// The Gorgias ticket the customer asked in (https, host *.gorgias.com).
+  ticketUrl         String
+  /// The bot's free-text reason (CRM only, never sent to Shopify).
+  reason            String?
+  /// Always false since 2026-12-09 (an order with money received is never auto-cancelled); kept for compatibility.
+  prepaid           Boolean
+  /// The API key that asked (snapshot, no relation: keys are revoked, never deleted).
+  apiKeyId          String?
+  status            OutboundStatus  @default(PENDING)
+  evaluatedMode     StoreWriteMode?
+  /// What DRY_RUN would send / what LIVE sent: {cancel?, note?, tags?}.
+  request           Json?
+  attempts          Int             @default(0)
+  lastError         String?
+  lockedAt          DateTime?
+  nextAttemptAt     DateTime?
+  /// When orderCancel was last sent (or its answer was unclear): Shopify cancels in a background job, so the next
+  /// attempt waits for the read-back before it would ever send it again.
+  cancelRequestedAt DateTime?
+  sentAt            DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  store   Store   @relation(fields: [accountId, storeId], references: [accountId, id], onDelete: NoAction)
+  order   Order   @relation(fields: [accountId, orderId], references: [accountId, id], onDelete: Cascade)
+
+  @@unique([accountId, id])
+  @@unique([accountId, orderId])
+  @@index([accountId, createdAt])
+  @@index([status, nextAttemptAt])
+}
+
 /// "Позволи за тази поръчка" (owner request 2026-11-18): a person allowed this order's phone although it does not fit
 /// the destination country's rule (e.g. a Finnish number for an Estonian address, confirmed with the customer). Bound
 /// to the exact phone: when the order's phone changes, it no longer applies and the check blocks again.
@@ -3122,7 +3169,7 @@ model ApiKey {
   /// First characters of the key, to recognise it in the list (never enough to use it).
   prefix      String
   keyHash     String    @unique
-  /// What the key may read: "stock:read", "orders:read".
+  /// What the key may do: "stock:read", "orders:read", "orders:cancel" (the support bot's auto-cancel; OWNER only).
   scopes      String[]
   createdById String?
   createdAt   DateTime  @default(now())

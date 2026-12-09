@@ -3,11 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { DomainError } from "@/server/accounts";
+import { BotCancelSettingsInput, saveBotCancelSettings } from "@/server/api/bot-cancel";
 import { CreateApiKeyInput, createApiKey, revokeApiKey } from "@/server/api/keys";
 import { ForbiddenError } from "@/server/auth/rbac";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
 
-/** Creates a read-only API key; the key is returned once (shown to the person, never again). */
+/** Creates an API key (a key that may cancel orders: OWNER only); the key is returned once (shown to the person, never again). */
 export async function createApiKeyAction(
   raw: z.input<typeof CreateApiKeyInput>,
 ): Promise<{ ok: true; key: string } | { error: string }> {
@@ -34,6 +35,23 @@ export async function revokeApiKeyAction(id: string): Promise<{ ok: true } | { e
   } catch (err) {
     if (err instanceof ForbiddenError) return { error: "forbidden" };
     if (err instanceof DomainError) return { error: err.code };
+    throw err;
+  }
+}
+
+/** The support bot's auto-cancel switch and daily cap (OWNER only; audit-logged). */
+export async function saveBotCancelSettingsAction(
+  raw: z.input<typeof BotCancelSettingsInput>,
+): Promise<{ ok: true } | { error: string }> {
+  const ctx = await requireAccountContext("api.writeKeys");
+  const input = BotCancelSettingsInput.safeParse(raw);
+  if (!input.success) return { error: "invalid" };
+  try {
+    await saveBotCancelSettings(actorFrom(ctx), input.data);
+    revalidatePath("/settings/api-keys");
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof ForbiddenError) return { error: "forbidden" };
     throw err;
   }
 }

@@ -526,6 +526,36 @@ Rules per vendor in production:
   sweep (≤ 2 min); checked again right before the send (a live shipment of the order, or another shipment holding
   the same fulfillment → refused, the task opens); read back first (already CANCELLED → done). A refused / failed
   CANCEL leaves the task to a person. Shopify reopens the fulfillment orders, so the order is no longer "Fulfilled".
+  Per-store write gate (Store.writeBackMode, „Записване в Shopify“, checked in each sender at send time — READ_ONLY →
+  REFUSED, DRY_RUN → the exact mutations recorded, LIVE → sent; account kill switch / global pause → PAUSED):
+  fulfillment write-back (ShopifyWriteBack), order tags (ShopifyTagWrite, tagsAdd / tagsRemove) and the support
+  bot's order cancel (ShopifyOrderCancel, below).
+  **Support-bot order cancel** (owner decision 2026-12-08; src/integrations/shopify/order-cancel.ts,
+  src/server/shopify/order-cancel-write.ts). Checked 2026-12-08 against the Admin API 2026-10 schema (Shopify MCP
+  schema introspection) and shopify.dev /docs/api/admin-graphql/2026-10/mutations/orderCancel:
+  `orderCancel(orderId: ID!, reason: OrderCancelReason!, restock: Boolean!, notifyCustomer: Boolean, refundMethod:
+  OrderCancelRefundMethodInput, staffNote: String)` → `OrderCancelPayload { job: Job {id done query},
+  jobResult: OrderCancelJobResult, orderCancelUserErrors: [OrderCancelUserError! {field message code}]! }`
+  (codes INTERNAL_ERROR, INVALID, NOT_FOUND, NO_REFUND_PERMISSION, NO_REFUND_TO_STORE_CREDIT_PERMISSION,
+  STORE_CREDIT_REFUND_*; stored raw). `OrderCancelRefundMethodInput` is @oneOf {originalPaymentMethodsRefund:
+  Boolean, storeCreditRefund: {expiresAt}}. We send reason CUSTOMER, restock true, notifyCustomer true, `staffNote`
+  (≤ 255 characters, staff only) with the ticket link and **`refundMethod: {originalPaymentMethodsRefund: false}`** —
+  exactly Shopify's documented example "Cancel an order without refunding"; the reference does not say what an
+  omitted refundMethod does, so it is never omitted (the deprecated `refund: Boolean` is not used). Since 2026-12-09 orders with money received (PREPAID,
+  or a COD order partly paid) are refused by the API before anything is queued, and the sender re-checks right before
+  the cancel: the CRM order (payment method, COD amount vs total, raw `totalOutstandingSet`) and Shopify's
+  `Order.totalReceivedSet: MoneyBag!` / `displayFinancialStatus` (PAID, PARTIALLY_PAID) from the read-back query — if
+  money was received the cancel is not sent (FAILED `prepaid_at_send`, CRITICAL task). So the no-refund setting is a
+  last safety net. "Authorized
+  payments will be voided regardless of this setting." The cancel runs as a background **job**: no user errors means
+  the job was accepted, not that the order is cancelled — `Order.cancelledAt` is read back before the row is done;
+  while a job may run (10 min) the cancel is not sent again, and a refusal of a later re-send is retried after a
+  read-back. Not possible: already cancelled, pending payment authorizations, active returns, fulfillments that
+  cannot be cancelled. Notes and tags may still change after a cancel: `orderUpdate(input: OrderInput! {id, note})` →
+  `{order, userErrors {field message}}` appends the ticket line to `Order.note` (≤ 5000 characters; read first, the
+  customer's note kept, never twice; too long → left alone and recorded as `skipped_too_long`), then the existing
+  tagsAdd adds `cancelled-by-gorgias-bot` and `human-check-gorgias-ticket`. Shopify's Admin API cannot write timeline
+  comments. Scope: write_orders.
   One exception, by design: **webhook subscriptions** (`webhookSubscriptionCreate`) are created in every
   mode, including READ_ONLY. They change no order, product, stock or customer data — only where Shopify
   sends change notifications — and without them reading is limited to the 15-minute reconcile. The worker

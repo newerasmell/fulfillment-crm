@@ -54,7 +54,8 @@ tools/                   render_docs.py, fetch_specs.sh (vendor doc refresh)
 - Automated tests and CI never call vendor APIs. They use recorded fixtures and mocks. Live checks are
   read-only (GET/list calls) except euShipments calls with `testMode: true` where noted.
 - AI never cancels, deletes, changes COD or recipient identity; it only fills Review records unless an
-  `AiPolicy` at L2 allows auto-approval.
+  `AiPolicy` at L2 allows auto-approval — exception (owner decision 2026-12-08): the support bot's owner-enabled
+  auto-cancel of not-yet-approved orders through POST /api/v1/orders/{number}/cancel (docs/api/README.md).
 - Do not invent vendor fields or endpoints. If something is not in the references, say so and stop.
 
 ## No real business data in git (the repo is public)

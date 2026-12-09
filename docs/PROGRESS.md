@@ -831,6 +831,52 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   `unknown`, never „Shopify is enough“. Also `cancel.cancelled_in_shopify` and, approved by the owner via the bot,
   `shipments[].warehouse_status_raw` / `warehouse_status_at` (the warehouse's own status, courier and write-back
   events skipped). Decision: the API stays read-only; a bot write endpoint is for later, if the owner decides.
+- 2026-12-08 Auto-cancel by the support bot (owner decision; docs/api/README.md „Auto-cancel by the support bot“):
+  `POST /api/v1/orders/{number}/cancel` {email, ticket_url (https *.gorgias.com, ≤ 300), reason?}, scope
+  `orders:cancel` (only an OWNER creates such a key; it starts `crm_rw_`). Off by default: Account.settings
+  `botAutoCancel {enabled, dailyCap = 20}`, OWNER only, audited (Настройки → API ключове). One transaction with the
+  bot-cap advisory lock and the Order row locked: allowed only from IMPORTED / CHECKING / NEEDS_REVIEW / READY /
+  AWAITING_TAG, not cancelled anywhere, no shipment, no employee action (user OrderEvent, Review session, COD
+  override, phone waiver, warehouse / line product choice, comment, a person's tag change, any user audit entry on the
+  order); else 409 `not_auto_cancellable` + reason + the GET's `cancel`. Success: new pipeline cause `bot_cancel`
+  (system, source `api.bot_cancel`, the ticket link as reason), a task `bot_cancelled_check_ticket` (WARNING;
+  CRITICAL „ПЛАТЕНА - ВАЖНО! …“ when prepaid), audit `order.bot_cancelled`, a row in the NEW table ShopifyOrderCancel
+  (migration 20261208090000, RLS) → 202; a repeat → 200, nothing changes. Response `prepaid` + `telegram_note` (the
+  owner's exact „ПЛАТЕНА - ВАЖНО! …“ text for prepaid, else null). Sender `processOrderCancel` (queue
+  shopify.orderCancel, every minute; store writeBackMode gate, pause → PAUSED, READ_ONLY → REFUSED / DRY_RUN →
+  recorded, both with a task to cancel by hand): read {cancelledAt note tags}; orderCancel (reason CUSTOMER,
+  restock, notifyCustomer, ticket link in staffNote) unless cancelled — an async job, so the row stays PENDING until
+  the read-back shows cancelledAt and the cancel is never re-sent within 10 min; the ticket line appended to the
+  note (customer's note kept, never twice); tagsAdd cancelled-by-gorgias-bot + human-check-gorgias-ticket. Retries
+  with backoff, 6 attempts, then FAILED + CRITICAL „Анулирането в Shopify не мина: … — анулирайте ръчно в Shopify“.
+  GET /orders/{number} `cancel.bot_cancelled`. The import of the Shopify cancel later only updates Shopify's fields
+  (CANCELLED is not before approval; no task — tested). CLAUDE.md's "AI never cancels" rule now names this exception.
+  Decision: NO refund — `refundMethod: {originalPaymentMethodsRefund: false}` is sent explicitly (Shopify's documented
+  "cancel without refunding" example); the 2026-10 reference does not say what an omitted refundMethod does, so it
+  is never omitted. Decision: "prepaid" = Order.paymentMethod PREPAID (the CRM's existing COD vs PREPAID notion,
+  incl. a person's COD override); an unpaid non-COD order is flagged too (safer to look than to stay silent).
+  Decision: QTY_HOLD counts as on_hold; a FULFILLED_EXTERNALLY order or a manual shipment as has_shipment.
+  Audit fixes (same day): `ticket_url` must be its own normalised `URL.href` with no whitespace / backslash / control
+  characters (no text can ride into Shopify's notes); several orders with the same number + e-mail → 409 `ambiguous`
+  (none cancelled), and a refusal's `cancel` describes exactly the refused order; waiting for Shopify's cancel job
+  (re-read every minute, ≤ 10 min) does not use up attempts, and a refused re-send while an earlier job may run is
+  retried after a read-back; a note too long for the ticket line is left alone (`skipped_too_long` in the request and
+  audit, said in the CRM task); INTEGRATION_NOTES §6 lists orderCancel / orderUpdate and the per-store write gate.
+- 2026-12-09 Bot auto-cancel, owner change: a PREPAID order (Order.paymentMethod, as before) is never auto-cancelled —
+  409 `not_auto_cancellable`, reason `prepaid`, the exact order's `cancel` and `telegram_note` „ПЛАТЕНА - ВАЖНО!
+  Поръчката е предплатена — не е анулирана автоматично. Служител трябва да я прегледа, да я анулира и да върне парите с
+  refund в Shopify.“; nothing written (no task, no cap). Checked after the other refusals; a repeat for an order the
+  bot already cancelled is answered as before. Success has no prepaid branch any more (task always WARNING, no
+  prefix). Decision: the success body keeps `prepaid` (always false) and `telegram_note` (always null) for
+  compatibility with the bot's workflow; every 409 now carries `telegram_note` (null except for `prepaid`). The
+  sender keeps `refundMethod: {originalPaymentMethodsRefund: false}` as a safety net.
+- 2026-12-09 Bot auto-cancel, final audit: "prepaid" now means any money received — PREPAID, or a COD order with
+  codAmount < total or raw totalOutstandingSet < total (`moneyReceived`); every `not_auto_cancellable` refusal of such
+  an order carries the prepaid `telegram_note` (reason unchanged). The sender re-reads the CRM order and Shopify's
+  totalReceivedSet / displayFinancialStatus (2026-10 Admin schema) right before orderCancel; money received → the
+  cancel is not sent, row FAILED `prepaid_at_send`, CRITICAL task „ПЛАТЕНА - ВАЖНО! Анулирана в CRM, но НЕ в Shopify“.
+  Removed the dead prepaid branch of the sender's task; ShopifyOrderCancel.prepaid is always false (kept for
+  compatibility).
 
 ## Open questions
 See SPEC.md §11.

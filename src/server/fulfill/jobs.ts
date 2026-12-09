@@ -2,6 +2,7 @@ import type { PgBoss } from "pg-boss";
 import { logger } from "@/lib/logger";
 import { QUEUES } from "@/server/jobs/queues";
 import { processWeightWrite, sweepWeightWrites } from "@/server/products/shopify-weight";
+import { processOrderCancel, sweepOrderCancels } from "@/server/shopify/order-cancel-write";
 import { processTagWrite, sweepTagWrites } from "@/server/shopify/tag-write";
 import { processWriteBack, sweepWriteBacks } from "./writeback";
 
@@ -23,6 +24,14 @@ export async function registerFulfillWorkers(boss: PgBoss, opts: { pollingInterv
       logger.info({ tagWriteId: id, status }, "shopify tag write processed");
     }
     if (s.stale) logger.info({ stale: s.stale, ready: s.ready.length }, "shopify tag write sweep");
+  });
+  await boss.work(QUEUES.shopifyOrderCancel.name, opts, async () => {
+    const s = await sweepOrderCancels();
+    for (const id of s.ready) {
+      const status = await processOrderCancel(id);
+      logger.info({ orderCancelId: id, status }, "shopify order cancel processed");
+    }
+    if (s.stale) logger.info({ stale: s.stale, ready: s.ready.length }, "shopify order cancel sweep");
   });
   await boss.work(QUEUES.shopifyWeightWrite.name, opts, async () => {
     const s = await sweepWeightWrites();
