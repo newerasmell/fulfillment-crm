@@ -156,15 +156,38 @@ const PUBLIC_SHIPMENT_STATUS: Record<string, string> = {
 
 const norm = (v: string) => v.replace(/\s+/g, "").toLowerCase();
 
+/**
+ * Every order a caller may mean: its number (exact, case-insensitive, "#" optional) and its e-mail, compared like the
+ * GET (spaces and case do not matter), most recent first. ALL of them (no limit): the cancel refuses when more than one
+ * fits rather than pick one.
+ */
+export async function findOrderByNumberAndEmail(accountId: string, rawNumber: string, email: string) {
+  const n = rawNumber.trim().replace(/^#+/, "");
+  if (!ORDER_NUMBER.test(n) || !email.trim()) return [];
+  const orders = await accountDb(accountId).order.findMany({
+    where: {
+      OR: [
+        { number: { equals: escapeLike(n), mode: "insensitive" } },
+        { number: { equals: escapeLike(`#${n}`), mode: "insensitive" } },
+      ],
+    },
+    orderBy: [{ placedAt: "desc" }, { id: "asc" }],
+    select: { id: true, number: true, email: true },
+  });
+  return orders.filter((o) => norm(o.email ?? "") === norm(email));
+}
+
 export async function orderStatus(
   accountId: string,
   rawNumber: string,
-  verify: { email?: string | null; zip?: string | null } = {},
+  verify: { email?: string | null; zip?: string | null; orderId?: string } = {},
 ) {
   const n = rawNumber.trim().replace(/^#+/, "");
   if (!ORDER_NUMBER.test(n)) return null;
   const orders = await accountDb(accountId).order.findMany({
     where: {
+      // orderId: exactly this order (the cancel describes the order it refused, never a re-resolved one).
+      ...(verify.orderId ? { id: verify.orderId } : {}),
       OR: [
         { number: { equals: escapeLike(n), mode: "insensitive" } },
         { number: { equals: escapeLike(`#${n}`), mode: "insensitive" } },
@@ -186,6 +209,7 @@ export async function orderStatus(
         select: { shopifyFulfillmentGid: true },
       },
       store: { select: { name: true } },
+      botCancel: { select: { id: true } },
       stockWait: { select: { missingLineIds: true } },
       lines: {
         select: { id: true, sku: true, title: true, quantity: true, product: { select: { sku: true } } },
@@ -326,11 +350,15 @@ export async function orderStatus(
       })),
       ...shopifyParcels,
     ],
-    cancel: cancelStateOf(
-      { status: o.status, cancelledInShopify: !!o.cancelledAt },
-      live.map(cancelOf),
-      shopifyParcels.length > 0,
-    ),
+    cancel: {
+      ...cancelStateOf(
+        { status: o.status, cancelledInShopify: !!o.cancelledAt },
+        live.map(cancelOf),
+        shopifyParcels.length > 0,
+      ),
+      // Cancelled by the support bot (POST /orders/{number}/cancel).
+      bot_cancelled: !!o.botCancel,
+    },
     other_orders_with_this_number: matching.length - 1,
     updated_at: updated.toISOString(),
   };

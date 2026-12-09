@@ -48,6 +48,13 @@ export type TransitionCause =
    * UNKNOWN only when no shipment is active and no vendor write of the order is pending or uncertain.
    */
   | "cancel"
+  /**
+   * The support bot (Gorgias + n8n, POST /api/v1/orders/{number}/cancel) cancels an order the customer asked to
+   * cancel — owner decision 2026-12-08, only when the owner enabled it. Only the system, only before approval and
+   * never from ON_HOLD / QTY_HOLD (a person decided to hold those); further preconditions (no shipment, no employee
+   * working on it) are checked in src/server/api/bot-cancel.ts with the order row locked.
+   */
+  | "bot_cancel"
   /** Shopify import: cancelled in Shopify before approval. */
   | "shopify_cancelled"
   /** Shopify import: fulfilled in Shopify before approval (shipped outside the CRM). */
@@ -100,6 +107,7 @@ export const CAUSES: readonly TransitionCause[] = [
   "release",
   "restart",
   "cancel",
+  "bot_cancel",
   "shopify_cancelled",
   "shopify_fulfilled",
   "queue",
@@ -131,6 +139,15 @@ const PRE_APPROVAL: CrmOrderStatus[] = [
   "ON_HOLD",
   "AWAITING_TAG",
   "QTY_HOLD",
+];
+
+/** The support bot may cancel only these (not approved, not held by a person or for its quantity). */
+export const BOT_CANCEL_FROM: CrmOrderStatus[] = [
+  "IMPORTED",
+  "CHECKING",
+  "NEEDS_REVIEW",
+  "READY",
+  "AWAITING_TAG",
 ];
 
 /** Orders a missing store tag may still set aside: nothing was queued for a warehouse. */
@@ -221,6 +238,7 @@ export const RULES: readonly TransitionRule[] = [
     to: ["CANCELLED"],
     actors: ["user"],
   },
+  { cause: "bot_cancel", from: BOT_CANCEL_FROM, to: ["CANCELLED"], actors: ["system"] },
   { cause: "shopify_cancelled", from: PRE_APPROVAL, to: ["CANCELLED"], actors: ["system"] },
   { cause: "shopify_fulfilled", from: PRE_APPROVAL, to: ["FULFILLED_EXTERNALLY"], actors: ["system"] },
   // Only an approved order (or one whose submit was refused) is queued: the submit paths use this rule as

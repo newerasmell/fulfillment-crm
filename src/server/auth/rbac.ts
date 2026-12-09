@@ -12,6 +12,11 @@ export const PERMISSIONS = {
   "members.manage": ["OWNER", "ADMIN"],
   "members.grantOwner": ["OWNER"],
   "credentials.write": ["OWNER", "ADMIN"],
+  /**
+   * API keys that change something (scope orders:cancel) and the support bot's auto-cancel switch / daily cap
+   * (Настройки → API ключове; owner decision 2026-12-08): OWNER only.
+   */
+  "api.writeKeys": ["OWNER"],
   "stores.manage": ["OWNER", "ADMIN"],
   "stores.raiseMode": ["OWNER"],
   /** Archive, restore or delete a store (Магазини → Архивирай / Възстанови / Изтрий). */

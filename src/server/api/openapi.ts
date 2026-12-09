@@ -1,7 +1,11 @@
+import { BOT_CANCEL_CAP_MAX, PREPAID_REFUSAL_TELEGRAM_NOTE } from "./bot-cancel";
 import { API_RATE_PER_MINUTE } from "./keys";
 import { STOCK_BATCH_MAX } from "./stock";
 
-/** OpenAPI 3.1 description of the read-only API (served at /api/v1/openapi.json; no secrets, no data). */
+/**
+ * OpenAPI 3.1 description of the API (served at /api/v1/openapi.json; no secrets, no data). Read-only except the
+ * support bot's auto-cancel (POST /orders/{number}/cancel, owner decision 2026-12-08).
+ */
 export function openApiDocument(baseUrl: string) {
   const err = (description: string) => ({
     description,
@@ -15,10 +19,12 @@ export function openApiDocument(baseUrl: string) {
   return {
     openapi: "3.1.0",
     info: {
-      title: "Fulfillment CRM — read-only API",
-      version: "1.0.0",
+      title: "Fulfillment CRM — support API",
+      version: "1.1.0",
       description:
-        "Read-only stock and order status for support tools. Nothing is written. No customer data in any answer. " +
+        "Stock and order status for support tools, read-only — the one write is POST /orders/{number}/cancel (the " +
+        "support bot's auto-cancel of a not-yet-approved order; scope orders:cancel; off until the owner turns it on; " +
+        "never refunds). No customer data in any answer. " +
         `Auth: "Authorization: Bearer <key>" or "X-API-Key: <key>". Limit: ${API_RATE_PER_MINUTE} requests/minute per key.`,
     },
     servers: [{ url: `${baseUrl}/api/v1` }],
@@ -142,6 +148,120 @@ export function openApiDocument(baseUrl: string) {
           },
         },
       },
+      "/orders/{number}/cancel": {
+        post: {
+          summary: "Auto-cancel a not-yet-approved order the customer asked to cancel (support bot)",
+          description:
+            "Scope orders:cancel (a key only an OWNER can create); the owner must have turned auto-cancel on in the CRM " +
+            "(Настройки → API ключове), with a daily cap per account. The CRM cancels ONLY an order nobody has approved, " +
+            "held or worked on yet (statuses before approval, no shipment, no employee action); otherwise 409 " +
+            "not_auto_cancellable with the reason and the same `cancel` object GET /orders/{number} returns — then only " +
+            "notify a person. On success the order is CANCELLED in the CRM at once; Shopify follows within minutes: " +
+            "cancelled WITHOUT a refund (restocked, the customer notified), the ticket link in the staff note and the " +
+            "order note, tags cancelled-by-gorgias-bot and human-check-gorgias-ticket. The API NEVER refunds, and a " +
+            "order with money received (PREPAID or a partly paid COD order) is never auto-cancelled: 409 reason prepaid with `telegram_note` to paste into Telegram " +
+            "verbatim (a person cancels and refunds it). " +
+            "Idempotent: repeating the call for an order this bot already cancelled answers 200 with the same body and " +
+            "changes nothing.",
+          parameters: [
+            {
+              name: "number",
+              in: "path",
+              required: true,
+              schema: { type: "string", pattern: "^#?[A-Za-z0-9._/-]{1,40}$" },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["email", "ticket_url"],
+                  properties: {
+                    email: {
+                      type: "string",
+                      maxLength: 200,
+                      description:
+                        "The order's e-mail (compared on the server, never returned; a mismatch is a 404).",
+                    },
+                    ticket_url: {
+                      type: "string",
+                      format: "uri",
+                      maxLength: 300,
+                      description:
+                        "The Gorgias ticket: an https URL whose host ends with .gorgias.com, no whitespace, backslash, " +
+                        "control character, user, password or port, given in its normalised form (URL.href).",
+                    },
+                    reason: {
+                      type: "string",
+                      maxLength: 200,
+                      description: "Optional; stored in the CRM only, never sent to Shopify.",
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            "202": {
+              description: "Cancelled in the CRM now; the Shopify cancel is queued.",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/BotCancel" } } },
+            },
+            "200": {
+              description: "Already cancelled by the bot earlier (repeat): the same body, nothing changed.",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/BotCancel" } } },
+            },
+            "400": err("Not a JSON body with email and a Gorgias https ticket_url (≤ 300 characters)."),
+            "404": err("No order with this number and e-mail."),
+            "409": {
+              description:
+                "Not cancelled: error auto_cancel_disabled (the owner has not turned it on) or not_auto_cancellable " +
+                "(with `reason` and `cancel`).",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      error: { type: "string", enum: ["auto_cancel_disabled", "not_auto_cancellable"] },
+                      message: { type: "string" },
+                      reason: {
+                        type: "string",
+                        enum: [
+                          "already_cancelled",
+                          "approved",
+                          "on_hold",
+                          "employee_working",
+                          "has_shipment",
+                          "not_shopify",
+                          "ambiguous",
+                          "prepaid",
+                        ],
+                      },
+                      telegram_note: {
+                        type: ["string", "null"],
+                        description: `For any refusal of an order with money received (PREPAID or partly paid; reason prepaid or any other) exactly "${PREPAID_REFUSAL_TELEGRAM_NOTE}" (paste it into Telegram verbatim); else null.`,
+                      },
+                      cancel: {
+                        description:
+                          "The GET /orders/{number} `cancel` object of exactly the order refused; null for ambiguous " +
+                          "(the number and e-mail fit several orders — none is cancelled).",
+                        type: ["object", "null"],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            "429": err(
+              `daily_cap_reached (the account's daily limit of bot cancellations, 1–${BOT_CANCEL_CAP_MAX}, in the ` +
+                `account's time zone), or rate_limited (more than ${API_RATE_PER_MINUTE} requests/minute; Retry-After).`,
+            ),
+            "401": common["401"],
+            "403": common["403"],
+          },
+        },
+      },
     },
     components: {
       securitySchemes: {
@@ -152,6 +272,32 @@ export function openApiDocument(baseUrl: string) {
         Error: {
           type: "object",
           properties: { error: { type: "string" }, message: { type: "string" } },
+        },
+        BotCancel: {
+          type: "object",
+          required: ["status", "shopify", "prepaid", "order_number", "telegram_note"],
+          properties: {
+            status: { type: "string", enum: ["cancelled_in_crm"] },
+            shopify: {
+              type: "string",
+              enum: ["pending", "done", "dry_run", "not_sent", "failed"],
+              description:
+                "The Shopify side: pending (queued / waiting for Shopify), done, dry_run (the store only records " +
+                "writes — not cancelled in Shopify), not_sent (the store is read-only for the CRM), failed (a person " +
+                "cancels it in Shopify; the CRM opened a task).",
+            },
+            prepaid: {
+              type: "boolean",
+              description:
+                "Always false (a prepaid order is refused with 409 reason prepaid since 2026-12-09); kept for compatibility.",
+            },
+            order_number: { type: "string" },
+            telegram_note: {
+              type: ["string", "null"],
+              description:
+                "Always null on success (a prepaid order is never auto-cancelled — see the 409 reason prepaid); kept for compatibility.",
+            },
+          },
         },
         StockItem: {
           type: "object",
@@ -323,14 +469,25 @@ export function openApiDocument(baseUrl: string) {
             cancel: {
               type: "object",
               description:
-                "Can the order still be stopped before it leaves? Read-only — the API never cancels. not_sent_yet: " +
+                "Can the order still be stopped before it leaves? GET never cancels (the support bot's own cancel is POST " +
+                "/orders/{number}/cancel; bot_cancelled tells it did). not_sent_yet: " +
                 "cancelling in Shopify is enough (once the CRM has seen the cancel — cancelled_in_shopify — it never " +
                 "sends the order; read the order again after cancelling to confirm). at_warehouse_cancellable: cancel in " +
                 "Shopify AND a person cancels it at the warehouse. possible false: being_sent (ask again in a minute), " +
                 "unknown (the send result is not known yet — a person checks), warehouse_processing (picked, packed, " +
                 "held or a status the CRM does not know), shipped, already_cancelled — the customer refuses the parcel instead.",
-              required: ["possible", "needs_warehouse_cancel", "cancelled_in_shopify", "reason"],
+              required: [
+                "possible",
+                "needs_warehouse_cancel",
+                "cancelled_in_shopify",
+                "reason",
+                "bot_cancelled",
+              ],
               properties: {
+                bot_cancelled: {
+                  type: "boolean",
+                  description: "The support bot cancelled this order (POST /orders/{number}/cancel).",
+                },
                 possible: { type: "boolean" },
                 needs_warehouse_cancel: { type: "boolean" },
                 cancelled_in_shopify: {

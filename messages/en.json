@@ -4428,7 +4428,7 @@
   },
   "apiKeys": {
     "title": "API keys",
-    "intro": "Read-only keys for outside tools (e.g. the support AI bot in Gorgias / n8n): stock and order status. Nothing is written; no customer data in the answers. A key is shown once — enter it straight into the tool's secure field.",
+    "intro": "Keys for outside tools (e.g. the support AI bot in Gorgias / n8n): stock and order status, read-only. The only write is the \"Cancel orders\" access (owner only): the bot may cancel a not-yet-approved order when auto-cancel is turned on below. No customer data in the answers. A key is shown once — enter it straight into the tool's secure field.",
     "docs": "API description (OpenAPI):",
     "empty": "No keys yet.",
     "name": "Name",
@@ -4450,12 +4450,24 @@
     "revokedAt": "Revoked {when}",
     "scope": {
       "stock_read": "Stock",
-      "orders_read": "Orders"
+      "orders_read": "Orders",
+      "orders_cancel": "Cancel orders"
     },
     "error": {
       "invalid": "Enter a name (at least 2 characters) and pick at least one access.",
       "forbidden": "You may not do this.",
       "revoke": "The key could not be revoked — reload the page and try again."
+    },
+    "botCancel": {
+      "title": "Auto-cancel by the bot",
+      "intro": "The support bot may cancel an order when the customer asks — only while it is not approved yet, no employee has worked on it and it is not prepaid (prepaid orders are never auto-cancelled). In Shopify the order is cancelled without a refund, with the tags cancelled-by-gorgias-bot and human-check-gorgias-ticket and the ticket link in the note. Needs a key with the \"Cancel orders\" access.",
+      "enabled": "On",
+      "dailyCap": "At most cancellations per day",
+      "save": "Save",
+      "saved": "Saved.",
+      "ownerOnly": "Only the owner can change this.",
+      "invalid": "The limit must be a whole number from 1 to 500.",
+      "forbidden": "You may not do this."
     }
   },
   "dryRunBacklog": {

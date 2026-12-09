@@ -200,6 +200,15 @@ export const QUEUES = {
     options: { retryLimit: 0, policy: "stately", expireInSeconds: 240 },
     cron: "* * * * *",
   },
+  /**
+   * Every minute: the support bot's order cancels → Shopify (orderCancel without refund, note, tags; store
+   * writeBackMode gate in the sender — src/server/shopify/order-cancel-write.ts).
+   */
+  shopifyOrderCancel: {
+    name: "shopify.orderCancel",
+    options: { retryLimit: 0, policy: "stately", expireInSeconds: 240 },
+    cron: "* * * * *",
+  },
   /** Every 2 min: re-evaluate the orders tagged out_of_stock / waiting_for_stock (stock back, inbound expected). */
   stockWaitEvaluate: {
     name: "stock.waitEvaluate",

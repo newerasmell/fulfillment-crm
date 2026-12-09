@@ -1,22 +1,32 @@
 import { getFormatter, getTranslations } from "next-intl/server";
 import { Card, PageHeader } from "@/components/ui/PageHeader";
 import { tdCls, thCls } from "@/components/ui/form";
+import { getBotCancelSettings } from "@/server/api/bot-cancel";
 import { listApiKeys } from "@/server/api/keys";
+import { can } from "@/server/auth/rbac";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
-import { CreateApiKeyForm, RevokeApiKey } from "./ui";
+import { BotCancelSettingsForm, CreateApiKeyForm, RevokeApiKey } from "./ui";
 
-/** „API ключове“: read-only keys for outside tools (the support bot), created and revoked here (owner 2026-12-01). */
+/**
+ * „API ключове“: keys for outside tools (the support bot), created and revoked here (owner 2026-12-01), and the bot's
+ * auto-cancel switch + daily cap (owner decision 2026-12-08; only an OWNER changes it or creates a cancel key).
+ */
 export default async function ApiKeysPage() {
   const ctx = await requireAccountContext("credentials.write");
   const t = await getTranslations("apiKeys");
   const format = await getFormatter();
   const keys = await listApiKeys(actorFrom(ctx));
+  const owner = can(ctx.role, "api.writeKeys");
+  const bot = await getBotCancelSettings(ctx.accountId);
   const when = (d: Date | null) => (d ? format.dateTime(d, { dateStyle: "short", timeStyle: "short" }) : "—");
   return (
     <>
       <PageHeader title={t("title")} subtitle={t("intro")} />
       <Card>
-        <CreateApiKeyForm />
+        <CreateApiKeyForm owner={owner} />
+      </Card>
+      <Card>
+        <BotCancelSettingsForm owner={owner} enabled={bot.enabled} dailyCap={bot.dailyCap} />
       </Card>
       <Card>
         <p className="m-0 mb-3 text-sm text-muted">
