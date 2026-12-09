@@ -2571,7 +2571,51 @@
       "units": "pcs",
       "free": "{n} free",
       "products": "{n, plural, one {# product} other {# products}}",
-      "stale": "old number"
+      "stale": "old number",
+      "reservedLink": "{n} reserved",
+      "reservedLinkTitle": "Which orders hold the reserved units",
+      "reserved": {
+        "title": "Reserved at {name}",
+        "close": "Close",
+        "total": "{n} pcs reserved",
+        "intro": "Units the CRM holds for orders and cases that the warehouse has not taken out of its number yet. They lower „free“ and the stock pushed to Shopify.",
+        "byReason": "By reason",
+        "byAge": "By order age",
+        "byStatus": "Orders not at the warehouse yet — by status",
+        "reason": {
+          "order": "Order not at the warehouse yet",
+          "queued": "Shipment queued to the warehouse",
+          "accepted_after_snapshot": "Accepted after the warehouse's last number",
+          "hold": "Held (the warehouse could not give it)"
+        },
+        "age": {
+          "today": "today",
+          "d1_2": "1–2 days",
+          "d3_7": "3–7 days",
+          "older": "over 7 days"
+        },
+        "stale": "{n} pcs from orders older than 2 days — review and cancel",
+        "unrouted": "{n} pcs come from orders without a chosen warehouse: they count as reserved at every warehouse that carries the product. So the warehouses' reserved numbers must not be added up.",
+        "holds": "{n, plural, one {# product is held} other {# products are held}} after an „out of stock“ cancel",
+        "frozen": "{n, plural, one {# frozen (all shelf units count)} other {# frozen (all shelf units count)}}",
+        "holdsLink": "Held products",
+        "col": {
+          "order": "Order",
+          "store": "Store",
+          "status": "Status",
+          "placedAt": "Placed",
+          "units": "Pcs",
+          "routing": "Warehouse",
+          "reason": "Reason"
+        },
+        "routed": "chosen",
+        "unroutedShort": "none (counts everywhere)",
+        "empty": "No reserved units at this warehouse.",
+        "omitted": "Showing the oldest {shown} of {total} orders ({omitted} not shown).",
+        "notFound": "The warehouse was not found or is outside the selected scope.",
+        "failed": "The reserved units could not be loaded. Try again in a moment.",
+        "otherCompanies": "{n} pcs from other companies’ orders ({orders, plural, one {# order} other {# orders}}): in the total and „By reason“; the ages, statuses and the list cover your companies’ orders only."
+      }
     }
   },
   "returns": {
