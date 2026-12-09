@@ -4466,8 +4466,32 @@
       "save": "Save",
       "saved": "Saved.",
       "ownerOnly": "Only the owner can change this.",
-      "invalid": "The limit must be a whole number from 1 to 500.",
-      "forbidden": "You may not do this."
+      "invalid": "Limits must be whole numbers: per day and per hour 1–500, per customer 1–100.",
+      "forbidden": "You may not do this.",
+      "maxPerHour": "Maximum cancellations per hour",
+      "maxPerCustomerDay": "Maximum cancellations per customer (e-mail) in 24 hours",
+      "breakerHint": "Circuit breaker: if the bot asks for more cancellations in one hour or for one customer in 24 hours, the request is refused and auto-cancel turns itself off until the owner checks and turns it back on. It also turns off when a cancellation fails in Shopify.",
+      "maxOrderValue": "Maximum order value per currency",
+      "maxOrderValueHint": "An order above the amount (in its own currency) is never auto-cancelled — a person decides. A currency without a row here is not limited.",
+      "noValueLimits": "No limits — orders in any currency can be cancelled whatever their amount.",
+      "currency": "Currency (ISO, e.g. EUR)",
+      "amount": "Amount",
+      "addCurrency": "Add currency",
+      "removeCurrency": "Remove",
+      "valueInvalid": "Each currency must be a 3-letter upper-case code (e.g. EUR), no duplicates, with an amount above 0.",
+      "trippedMeanwhile": "Auto-cancel has just turned itself off. Refresh the page, read the reason, then turn it back on.",
+      "tripped": {
+        "title": "Auto-cancel is STOPPED by the circuit breaker",
+        "reason": {
+          "hourly_burst": "More than {limit} cancellations in 1 hour",
+          "same_customer": "More than {limit} cancellations for one customer in 24 hours",
+          "shopify_failed": "A cancellation failed in Shopify"
+        },
+        "when": "stopped at {when}",
+        "orders": "Orders: {orders}",
+        "error": "Error: {error}",
+        "hint": "Check the orders and tickets, then tick “Enabled” and press “Save” to turn it back on."
+      }
     }
   },
   "dryRunBacklog": {

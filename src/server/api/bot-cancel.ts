@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CrmOrderStatus, OutboundStatus, Prisma } from "@/generated/prisma/client";
 import { safeTimeZone, zonedDay, zonedDayStart } from "@/lib/tz";
+import { DomainError } from "@/server/accounts";
 import { recordAudit } from "@/server/audit";
 import { assertCan } from "@/server/auth/rbac";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
@@ -29,6 +30,12 @@ import { findOrderByNumberAndEmail } from "./orders";
  *    the total, e.g. a gift card / deposit). Every refusal of such an order carries the note, whatever its reason.
  *    The sender checks again (CRM + Shopify's received amount) right before orderCancel.
  *  - Idempotent: a repeat for an order this bot already cancelled answers the same, changes nothing.
+ *  - Circuit breaker (owner decision 2026-12-09): an order total above the owner's per-currency limit is refused
+ *    ("high_value", no trip); more than maxPerHour bot cancels in 60 min, or more than maxPerCustomerDay for one order
+ *    e-mail in 24 h, refuses the call AND turns the feature off (trippedAt / trippedReason, audit
+ *    api.bot_cancel.tripped, one CRITICAL task bot_cancel_tripped) — decided under the same account-wide lock as the
+ *    daily cap, so two calls at once never exceed a limit; a FAILED Shopify cancel trips it too (the sender). Only
+ *    the OWNER re-enables it (the settings form; saving "on" clears the trip).
  */
 
 export const BOT_CANCEL_SOURCE = "api.bot_cancel";
@@ -40,22 +47,125 @@ export const PREPAID_REFUSAL_TELEGRAM_NOTE =
 
 // ───────────────────────── settings ─────────────────────────
 
-export const BOT_CANCEL_DEFAULTS = { enabled: false, dailyCap: 20 } as const;
+const num = (v: unknown) => {
+  const n = Number(v == null ? NaN : String(v));
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * Circuit breaker (owner decision 2026-12-09): more than `maxPerHour` bot cancels in 60 minutes, or more than
+ * `maxPerCustomerDay` for one order e-mail in 24 h, refuses the call AND turns the feature off ("tripped"); so does any
+ * ShopifyOrderCancel reaching FAILED. An order total above `maxOrderValue[currency]` is refused (no trip); a currency
+ * without an entry is not limited. All editable by the OWNER in Настройки → API ключове.
+ */
+export const BOT_CANCEL_DEFAULTS = {
+  enabled: false,
+  dailyCap: 20,
+  maxPerHour: 5,
+  maxPerCustomerDay: 2,
+  // ≈ 300 BGN.
+  maxOrderValue: { EUR: 150, CZK: 3800 } as Record<string, number>,
+} as const;
 export const BOT_CANCEL_CAP_MAX = 500;
+export const BOT_CANCEL_PER_CUSTOMER_MAX = 100;
+export const BOT_CANCEL_VALUE_MAX = 10_000_000;
+export const BOT_CANCEL_CURRENCIES_MAX = 50;
+export const BOT_CANCEL_TRIPPED_TASK = "bot_cancel_tripped";
+export const HOUR_MS = 60 * 60_000;
+export const DAY_MS = 24 * HOUR_MS;
+
+export type TripReason = "hourly_burst" | "same_customer" | "shopify_failed";
+export const TRIP_REASONS: readonly TripReason[] = ["hourly_burst", "same_customer", "shopify_failed"];
+
+/** ISO 4217 code: three upper-case letters. */
+export const CurrencyCode = z.string().regex(/^[A-Z]{3}$/);
+const MaxOrderValue = z
+  .record(CurrencyCode, z.number().positive().max(BOT_CANCEL_VALUE_MAX))
+  .refine((r) => Object.keys(r).length <= BOT_CANCEL_CURRENCIES_MAX, "too many currencies");
 
 export const BotCancelSettingsInput = z.object({
   enabled: z.boolean(),
   dailyCap: z.number().int().min(1).max(BOT_CANCEL_CAP_MAX),
+  maxPerHour: z.number().int().min(1).max(BOT_CANCEL_CAP_MAX),
+  maxPerCustomerDay: z.number().int().min(1).max(BOT_CANCEL_PER_CUSTOMER_MAX),
+  maxOrderValue: MaxOrderValue,
+  /**
+   * The trip the form showed (null: none). Saving "on" while a NEWER trip happened after the form was loaded is
+   * refused (`tripped_meanwhile`): a re-enable is always a decision about the trip the owner has seen. Required.
+   */
+  seenTrippedAt: z.string().max(40).nullable(),
 });
-export type BotCancelSettings = z.infer<typeof BotCancelSettingsInput>;
+
+/** What tripped the breaker: order numbers only (no e-mail, no other customer data). */
+export type BotCancelTripDetail = { orders: string[]; limit: number | null; error: string | null };
+
+export type BotCancelSettings = {
+  enabled: boolean;
+  dailyCap: number;
+  maxPerHour: number;
+  maxPerCustomerDay: number;
+  maxOrderValue: Record<string, number>;
+  trippedAt: string | null;
+  trippedReason: TripReason | null;
+  trippedDetail: BotCancelTripDetail | null;
+  /**
+   * Shopify failures (FAILED ShopifyOrderCancel rows) last changed before this time are settled: the owner re-enabled
+   * after them. The sweep trips for any later one that has not tripped the breaker (sweepOrderCancels).
+   */
+  failuresSettledAt: string | null;
+};
+
+const intOr = (schema: z.ZodType<number>, v: unknown, d: number) => {
+  const r = schema.safeParse(v);
+  return r.success ? r.data : d;
+};
+
+function tripDetailOf(v: unknown): BotCancelTripDetail | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const r = v as Record<string, unknown>;
+  return {
+    orders: Array.isArray(r.orders)
+      ? r.orders.filter((x): x is string => typeof x === "string").slice(0, 20)
+      : [],
+    limit: typeof r.limit === "number" ? r.limit : null,
+    error: typeof r.error === "string" ? r.error.slice(0, 80) : null,
+  };
+}
 
 /** Pure: the setting from Account.settings (anything missing or malformed: the defaults — off). */
 export function botCancelSettingsOf(settings: unknown): BotCancelSettings {
   const raw = (settings && typeof settings === "object" ? (settings as Record<string, unknown>) : {})
     .botAutoCancel;
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const cap = BotCancelSettingsInput.shape.dailyCap.safeParse(r.dailyCap);
-  return { enabled: r.enabled === true, dailyCap: cap.success ? cap.data : BOT_CANCEL_DEFAULTS.dailyCap };
+  const s = BotCancelSettingsInput.shape;
+  // A stored table is taken entry by entry (a bad entry is dropped); none stored at all: the defaults.
+  const values =
+    r.maxOrderValue && typeof r.maxOrderValue === "object" && !Array.isArray(r.maxOrderValue)
+      ? Object.fromEntries(
+          Object.entries(r.maxOrderValue as Record<string, unknown>).filter(
+            ([k, v]) => CurrencyCode.safeParse(k).success && s.maxOrderValue.safeParse({ [k]: v }).success,
+          ),
+        )
+      : { ...BOT_CANCEL_DEFAULTS.maxOrderValue };
+  const trippedAt =
+    typeof r.trippedAt === "string" && !Number.isNaN(Date.parse(r.trippedAt)) ? r.trippedAt : null;
+  const trippedReason = TRIP_REASONS.includes(r.trippedReason as TripReason)
+    ? (r.trippedReason as TripReason)
+    : null;
+  return {
+    enabled: r.enabled === true,
+    dailyCap: intOr(s.dailyCap, r.dailyCap, BOT_CANCEL_DEFAULTS.dailyCap),
+    maxPerHour: intOr(s.maxPerHour, r.maxPerHour, BOT_CANCEL_DEFAULTS.maxPerHour),
+    maxPerCustomerDay: intOr(s.maxPerCustomerDay, r.maxPerCustomerDay, BOT_CANCEL_DEFAULTS.maxPerCustomerDay),
+    maxOrderValue: values as Record<string, number>,
+    trippedAt: trippedAt && trippedReason ? trippedAt : null,
+    trippedReason: trippedAt && trippedReason ? trippedReason : null,
+    trippedDetail: trippedAt && trippedReason ? tripDetailOf(r.trippedDetail) : null,
+    failuresSettledAt:
+      typeof r.failuresSettledAt === "string" && !Number.isNaN(Date.parse(r.failuresSettledAt))
+        ? r.failuresSettledAt
+        : null,
+  };
 }
 
 export async function getBotCancelSettings(accountId: string) {
@@ -66,26 +176,101 @@ export async function getBotCancelSettings(accountId: string) {
   return { ...botCancelSettingsOf(a?.settings), timezone: safeTimeZone(a?.timezone) };
 }
 
-/** Turn the auto-cancel on / off and set the daily cap — OWNER only, audit-logged. */
+type Tx = Prisma.TransactionClient;
+
+const settingsObject = (v: unknown) =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/** Stored shape (no nulls for an untripped setting). */
+function stored(s: BotCancelSettings) {
+  const { trippedAt, trippedReason, trippedDetail, failuresSettledAt, ...rest } = s;
+  return {
+    ...rest,
+    ...(trippedAt ? { trippedAt, trippedReason, trippedDetail } : {}),
+    ...(failuresSettledAt ? { failuresSettledAt } : {}),
+  };
+}
+
+/**
+ * "Settled until now": the later of this clock and the newest FAILED row's updatedAt (which the writing process's
+ * clock set) — a row already FAILED is never newer than the settled time, whatever the two clocks say.
+ */
+async function settledNow(tx: Tx, accountId: string) {
+  const newest = await tx.shopifyOrderCancel.findFirst({
+    where: { accountId, status: "FAILED" },
+    orderBy: { updatedAt: "desc" },
+    select: { updatedAt: true },
+  });
+  return new Date(Math.max(Date.now(), newest?.updatedAt.getTime() ?? 0)).toISOString();
+}
+
+/**
+ * The breaker's self-healing starts from `failuresSettledAt`: an account without one (configured before it existed)
+ * gets it once, under the same locks as a save — its earlier failures are settled, nothing trips. Returns true when
+ * it was written.
+ */
+export async function initFailuresSettled(accountId: string) {
+  return withAccountTransaction(accountId, async (tx, { lockKey }) => {
+    await lockKey("bot-cancel-cap");
+    await lockKey("account-settings");
+    const a = await tx.account.findUniqueOrThrow({ where: { id: accountId }, select: { settings: true } });
+    const current = settingsObject(a.settings);
+    const prev = botCancelSettingsOf(current);
+    if (prev.failuresSettledAt) return false;
+    const next = { ...prev, failuresSettledAt: await settledNow(tx, accountId) };
+    await tx.account.update({
+      where: { id: accountId },
+      data: { settings: { ...current, botAutoCancel: stored(next) } as Prisma.InputJsonValue },
+    });
+    return true;
+  });
+}
+
+/**
+ * Turn the auto-cancel on / off and set its limits — OWNER only, audit-logged. Saving with enabled=true clears a trip
+ * (and resolves its task); saving off keeps it (later calls still answer auto_cancel_tripped).
+ */
 export async function saveBotCancelSettings(actor: ScopedActor, raw: z.input<typeof BotCancelSettingsInput>) {
   assertCan(actor.role, "api.writeKeys");
   const input = BotCancelSettingsInput.parse(raw);
-  const before = await withAccountTransaction(actor.accountId, async (tx, { lockKey }) => {
-    // Read-modify-write of the settings JSON: one writer at a time.
+  const { before, after } = await withAccountTransaction(actor.accountId, async (tx, { lockKey }) => {
+    // Read-modify-write of the settings JSON: one writer at a time. Same lock order as a trip (cap → settings).
+    await lockKey("bot-cancel-cap");
     await lockKey("account-settings");
     const a = await tx.account.findUniqueOrThrow({
       where: { id: actor.accountId },
       select: { settings: true },
     });
-    const current =
-      a.settings && typeof a.settings === "object" && !Array.isArray(a.settings)
-        ? (a.settings as Record<string, unknown>)
-        : {};
+    const current = settingsObject(a.settings);
+    const prev = botCancelSettingsOf(current);
+    if (input.enabled && prev.trippedAt && input.seenTrippedAt !== prev.trippedAt)
+      throw new DomainError("tripped_meanwhile", "The auto-cancel tripped after this form was loaded.");
+    const clear = input.enabled && !!prev.trippedAt;
+    const next: BotCancelSettings = {
+      enabled: input.enabled,
+      dailyCap: input.dailyCap,
+      maxPerHour: input.maxPerHour,
+      maxPerCustomerDay: input.maxPerCustomerDay,
+      maxOrderValue: input.maxOrderValue,
+      trippedAt: clear ? null : prev.trippedAt,
+      trippedReason: clear ? null : prev.trippedReason,
+      trippedDetail: clear ? null : prev.trippedDetail,
+      // Re-enabled after checking: the Shopify failures until now are settled (the sweep never re-trips on them).
+      // Also set on the first save that finds none (the sweep's rule starts from it).
+      failuresSettledAt:
+        clear || !prev.failuresSettledAt ? await settledNow(tx, actor.accountId) : prev.failuresSettledAt,
+    };
     await tx.account.update({
       where: { id: actor.accountId },
-      data: { settings: { ...current, botAutoCancel: input } as Prisma.InputJsonValue },
+      data: { settings: { ...current, botAutoCancel: stored(next) } as Prisma.InputJsonValue },
     });
-    return botCancelSettingsOf(current);
+    // The owner checked and turned it back on: the trip's task is done.
+    if (clear)
+      await tx.alert.updateMany({
+        where: { accountId: actor.accountId, kind: BOT_CANCEL_TRIPPED_TASK, status: { not: "RESOLVED" } },
+        data: { status: "RESOLVED", resolvedAt: new Date() },
+      });
+    return { before: stored(prev), after: stored(next) };
   });
   await recordAudit({
     accountId: actor.accountId,
@@ -94,12 +279,182 @@ export async function saveBotCancelSettings(actor: ScopedActor, raw: z.input<typ
     entityType: "Account",
     entityId: actor.accountId,
     before,
-    after: input,
+    after,
     ip: actor.ip,
     userAgent: actor.userAgent,
   });
-  return input;
+  return after;
 }
+
+// ───────────────────────── the circuit breaker ─────────────────────────
+
+const TRIP_REASON_BG: Record<TripReason, (limit: number | null) => string> = {
+  hourly_burst: (l) => `повече от ${l ?? "?"} анулирания за 1 час`,
+  same_customer: (l) => `повече от ${l ?? "?"} анулирания за един клиент за 24 часа`,
+  shopify_failed: () => "анулиране в Shopify не мина",
+};
+
+/** Pure: the trip task's title and body (Bulgarian, order numbers only). */
+export function tripTaskOf(reason: TripReason, d: BotCancelTripDetail) {
+  const title = `Автоматичното анулиране от бота е СПРЯНО: ${TRIP_REASON_BG[reason](d.limit)}`;
+  const what: Record<TripReason, string> = {
+    hourly_burst: `Ботът за поддръжка поиска повече от ${d.limit} анулирания за последните 60 минути. Последното искане е отказано и автоматичното анулиране е изключено.`,
+    same_customer: `Ботът за поддръжка поиска повече от ${d.limit} анулирания за поръчки с един и същи имейл за последните 24 часа. Последното искане е отказано и автоматичното анулиране е изключено.`,
+    shopify_failed: `Анулиране от бота не мина в Shopify (${d.error ?? "грешка"}). Автоматичното анулиране е изключено.`,
+  };
+  const body = [
+    what[reason],
+    `Поръчки: ${d.orders.join(", ") || "—"}`,
+    "Проверете поръчките и тикетите. След проверка собственикът го включва отново от Настройки → API ключове („Включено“ + „Запази“).",
+  ].join("\n");
+  return { title, body };
+}
+
+const mergeOrders = (a: string[], b: string[]) => [...new Set([...a, ...b])].slice(0, 20);
+
+/**
+ * Trips the breaker inside the caller's transaction, which must hold the "bot-cancel-cap" and "account-settings"
+ * locks: enabled=false + trippedAt/Reason/Detail, audit `api.bot_cancel.tripped` (system), ONE CRITICAL task. Already
+ * tripped: the orders are added to the detail and the open task, nothing else (still one task). Returns true when
+ * this call tripped it.
+ */
+export async function tripInTx(
+  tx: Tx,
+  accountId: string,
+  reason: TripReason,
+  detail: BotCancelTripDetail,
+  now: Date,
+): Promise<boolean> {
+  const a = await tx.account.findUniqueOrThrow({ where: { id: accountId }, select: { settings: true } });
+  const current = settingsObject(a.settings);
+  const prev = botCancelSettingsOf(current);
+  const orders = detail.orders.map((o) => o.replace(/^#+/, ""));
+  const open = await tx.alert.findFirst({
+    where: { accountId, kind: BOT_CANCEL_TRIPPED_TASK, status: { not: "RESOLVED" } },
+    select: { id: true, body: true },
+    orderBy: { createdAt: "desc" },
+  });
+  if (prev.trippedAt) {
+    const merged = mergeOrders(prev.trippedDetail?.orders ?? [], orders);
+    await tx.account.update({
+      where: { id: accountId },
+      data: {
+        settings: {
+          ...current,
+          botAutoCancel: stored({
+            ...prev,
+            enabled: false,
+            trippedDetail: { ...(prev.trippedDetail ?? { limit: null, error: null }), orders: merged },
+          }),
+        } as Prisma.InputJsonValue,
+      },
+    });
+    const fresh = orders.filter((o) => !(prev.trippedDetail?.orders ?? []).includes(o));
+    if (fresh.length && open)
+      await tx.alert.updateMany({
+        where: { id: open.id, accountId },
+        data: { body: `${open.body ?? ""}\nОще поръчки (${reason}): ${fresh.join(", ")}`.slice(0, 2000) },
+      });
+    // Its task was already resolved by hand while it is still off: a new task for the new order(s).
+    else if (fresh.length) {
+      const task = tripTaskOf(reason, { orders: fresh, limit: detail.limit, error: detail.error });
+      await tx.alert.create({
+        data: {
+          accountId,
+          kind: BOT_CANCEL_TRIPPED_TASK,
+          isTask: true,
+          severity: "CRITICAL",
+          title: task.title,
+          body: task.body.slice(0, 2000),
+          entityType: "Account",
+          entityId: accountId,
+        },
+      });
+    }
+    return false;
+  }
+  const trip: BotCancelTripDetail = {
+    orders: mergeOrders([], orders),
+    limit: detail.limit,
+    error: detail.error,
+  };
+  const next: BotCancelSettings = {
+    ...prev,
+    enabled: false,
+    trippedAt: now.toISOString(),
+    trippedReason: reason,
+    trippedDetail: trip,
+  };
+  await tx.account.update({
+    where: { id: accountId },
+    data: { settings: { ...current, botAutoCancel: stored(next) } as Prisma.InputJsonValue },
+  });
+  await tx.auditLog.create({
+    data: {
+      accountId,
+      action: "api.bot_cancel.tripped",
+      entityType: "Account",
+      entityId: accountId,
+      before: { enabled: prev.enabled },
+      after: { enabled: false, trippedAt: next.trippedAt, trippedReason: reason, trippedDetail: trip },
+    },
+  });
+  const task = tripTaskOf(reason, trip);
+  if (open)
+    await tx.alert.updateMany({
+      where: { id: open.id, accountId },
+      data: { title: task.title, body: task.body.slice(0, 2000), severity: "CRITICAL" },
+    });
+  else
+    await tx.alert.create({
+      data: {
+        accountId,
+        kind: BOT_CANCEL_TRIPPED_TASK,
+        isTask: true,
+        severity: "CRITICAL",
+        title: task.title,
+        body: task.body.slice(0, 2000),
+        entityType: "Account",
+        entityId: accountId,
+      },
+    });
+  return true;
+}
+
+/** Trips the breaker on its own (the Shopify sender's FAILED); race-free with the bot's calls and the settings form. */
+export async function tripBotCancel(
+  accountId: string,
+  reason: TripReason,
+  detail: BotCancelTripDetail,
+  now: Date = new Date(),
+  /**
+   * The heal path: the newest failure it is tripping for. Re-checked under the lock — if a re-enable settled the
+   * failures since (failuresSettledAt ≥ this), nothing is done.
+   */
+  guard?: { failedAt: Date },
+) {
+  return withAccountTransaction(accountId, async (tx, { lockKey }) => {
+    await lockKey("bot-cancel-cap");
+    await lockKey("account-settings");
+    if (guard) {
+      const a = await tx.account.findUniqueOrThrow({ where: { id: accountId }, select: { settings: true } });
+      const settled = botCancelSettingsOf(a.settings).failuresSettledAt;
+      if (!settled || Date.parse(settled) >= guard.failedAt.getTime()) return false;
+    }
+    return tripInTx(tx, accountId, reason, detail, now);
+  });
+}
+
+/** Pure: is this order total above the account's limit for its currency? (No entry for the currency: never.) */
+export function aboveValueLimit(limits: Record<string, number>, currency: string, total: unknown) {
+  const limit = limits[currency.trim().toUpperCase()];
+  const t = num(total);
+  return limit !== undefined && t !== null && t > limit;
+}
+
+/** Pure: the e-mail as the same-customer rule compares it — exactly as findOrderByNumberAndEmail does (all whitespace
+ * removed, lower-case). */
+export const normalEmail = (e: string | null | undefined) => (e ?? "").replace(/\s+/g, "").toLowerCase();
 
 // ───────────────────────── the request ─────────────────────────
 
@@ -153,7 +508,9 @@ export type RefusalReason =
   | "has_shipment"
   | "not_shopify"
   | "ambiguous"
-  | "prepaid";
+  | "prepaid"
+  /** The order total is above the owner's per-currency limit (no trip). */
+  | "high_value";
 
 export type ShopifySide = "pending" | "done" | "dry_run" | "not_sent" | "failed";
 
@@ -177,6 +534,8 @@ export function shopifySideOf(status: OutboundStatus): ShopifySide {
 export type BotCancelOutcome =
   | { kind: "not_found" }
   | { kind: "disabled" }
+  /** Off because the circuit breaker tripped (this call, or earlier and not re-enabled yet). */
+  | { kind: "tripped"; reason: TripReason }
   | { kind: "cap_reached"; cap: number }
   /** orderId: the exact order refused (null when the number + e-mail fit several orders). */
   | {
@@ -204,11 +563,6 @@ export const successBody = (o: { orderNumber: string; shopify: ShopifySide }) =>
   order_number: o.orderNumber.replace(/^#+/, ""),
   telegram_note: null,
 });
-
-const num = (v: unknown) => {
-  const n = Number(v == null ? NaN : String(v));
-  return Number.isFinite(n) ? n : null;
-};
 
 /**
  * Pure: has the customer paid anything on this order? PREPAID in the CRM; or a COD order paid in part (a gift card,
@@ -249,8 +603,6 @@ export function refusalOf(o: {
   if (!BOT_CANCEL_FROM.includes(o.status)) return "approved";
   return null;
 }
-
-type Tx = Prisma.TransactionClient;
 
 /**
  * Has a person worked on this order? Any of: a pipeline move by a user (hold, release, approve, cancel…), a review
@@ -329,13 +681,21 @@ export async function botCancelOrder(
   const already = await existing();
   if (already) return repeat(already);
 
-  const settings = await getBotCancelSettings(accountId);
-  if (!settings.enabled) return { kind: "disabled" };
+  const off = (s: BotCancelSettings): BotCancelOutcome | null =>
+    s.enabled ? null : s.trippedReason ? { kind: "tripped", reason: s.trippedReason } : { kind: "disabled" };
+  const first = await getBotCancelSettings(accountId);
+  const offFirst = off(first);
+  if (offFirst) return offFirst;
 
   const result = await withAccountTransaction(accountId, async (tx, { lockForUpdate, lockKey }) => {
-    // The cap is counted and taken under one lock (two bot calls at once never both take the last slot); then the
-    // order row, the lock approve / hold / submit take.
+    // The cap and the breaker's counts are taken under one account-wide lock (two bot calls at once never both take
+    // the last slot, and a trip is seen by the next call); then the order row, the lock approve / hold / submit take.
     await lockKey("bot-cancel-cap");
+    // Read again under the lock: a call just before this one may have tripped the breaker.
+    const acc = await tx.account.findUniqueOrThrow({ where: { id: accountId }, select: { settings: true } });
+    const settings = { ...botCancelSettingsOf(acc.settings), timezone: first.timezone };
+    const offNow = off(settings);
+    if (offNow) return offNow;
     await lockForUpdate("Order", found.id);
     const again = await tx.shopifyOrderCancel.findUnique({
       where: { accountId_orderId: { accountId, orderId: found.id } },
@@ -347,6 +707,8 @@ export async function botCancelOrder(
       select: {
         id: true,
         number: true,
+        email: true,
+        currency: true,
         status: true,
         cancelledAt: true,
         source: true,
@@ -379,6 +741,46 @@ export async function botCancelOrder(
     if (await employeeWorkedOn(tx, accountId, order.id)) return refuse("employee_working");
     // Owner change 2026-12-09: money was taken — a person cancels and refunds it, never the bot. Nothing is written.
     if (paid) return refuse("prepaid");
+    // Owner decision 2026-12-09: above the per-currency limit a person decides (no trip; a currency without a limit
+    // is not limited).
+    if (aboveValueLimit(settings.maxOrderValue, order.currency, order.total)) return refuse("high_value");
+
+    // The circuit breaker: the call that would go over a limit is refused and the feature turns itself off.
+    const trip = async (reason: TripReason, prior: string[], limit: number): Promise<BotCancelOutcome> => {
+      await lockKey("account-settings");
+      await tripInTx(tx, accountId, reason, { orders: [...prior, order.number], limit, error: null }, now);
+      return { kind: "tripped", reason };
+    };
+    const lastHour = await tx.shopifyOrderCancel.findMany({
+      where: { accountId, createdAt: { gte: new Date(now.getTime() - HOUR_MS) } },
+      select: { order: { select: { number: true } } },
+      orderBy: { createdAt: "asc" },
+      take: settings.maxPerHour + 1,
+    });
+    if (lastHour.length >= settings.maxPerHour)
+      return trip(
+        "hourly_burst",
+        lastHour.map((r) => r.order.number),
+        settings.maxPerHour,
+      );
+    const email = normalEmail(order.email);
+    if (email) {
+      // The account's bot cancels of the last 24 h (bounded: at most two days of the daily cap, ≤ 2 × 500), compared
+      // here with the lookup's normalisation. Not narrowed by a SQL `contains`: a stored e-mail with whitespace INSIDE
+      // it ("a b@x") matches the lookup ("ab@x") but no substring search for the normalised value would find it.
+      const sameDay = await tx.shopifyOrderCancel.findMany({
+        where: { accountId, createdAt: { gte: new Date(now.getTime() - DAY_MS) } },
+        select: { order: { select: { number: true, email: true } } },
+        orderBy: { createdAt: "asc" },
+      });
+      const same = sameDay.filter((r) => normalEmail(r.order.email) === email);
+      if (same.length >= settings.maxPerCustomerDay)
+        return trip(
+          "same_customer",
+          same.map((r) => r.order.number),
+          settings.maxPerCustomerDay,
+        );
+    }
 
     const today = await tx.shopifyOrderCancel.count({
       where: { accountId, createdAt: { gte: capDayStart(now, settings.timezone) } },

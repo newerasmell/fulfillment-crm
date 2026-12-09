@@ -877,6 +877,41 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   cancel is not sent, row FAILED `prepaid_at_send`, CRITICAL task „ПЛАТЕНА - ВАЖНО! Анулирана в CRM, но НЕ в Shopify“.
   Removed the dead prepaid branch of the sender's task; ShopifyOrderCancel.prepaid is always false (kept for
   compatibility).
+- 2026-12-09 Bot auto-cancel circuit breaker (owner decision; docs/api/README.md „Circuit breaker“). No migration:
+  Account.settings.botAutoCancel gains `maxPerHour` (5), `maxPerCustomerDay` (2), `maxOrderValue` {EUR 150, CZK 3800}
+  and, while tripped, `trippedAt` / `trippedReason` / `trippedDetail {orders, limit, error}` (order numbers only).
+  In `botCancelOrder`, under the existing account-wide `bot-cancel-cap` advisory lock (settings re-read under it):
+  after the per-order refusals, order total > the limit for its currency → 409 `not_auto_cancellable` `high_value` (no
+  trip; a currency without an entry is not limited); ShopifyOrderCancel rows of the account in the last 60 min ≥
+  maxPerHour, or in 24 h for the same order e-mail (all whitespace removed + lower-case, exactly as
+  findOrderByNumberAndEmail; compared in code over the account's 24 h rows — a SQL `contains` cannot find a stored
+  e-mail with whitespace inside, and Prisma does not escape LIKE wildcards there) ≥ maxPerCustomerDay → `tripInTx` (also takes the
+  `account-settings` lock the settings form takes): enabled=false + trip fields, audit `api.bot_cancel.tripped`
+  (system), ONE CRITICAL task `bot_cancel_tripped` „Автоматичното анулиране от бота е СПРЯНО: …“ → 409
+  `auto_cancel_tripped` + reason; later calls answer the same until re-enabled (vs `auto_cancel_disabled`). The
+  Shopify sender's `fail` / `failPrepaid` (every FAILED, incl. `prepaid_at_send`) call `tripBotCancel(…,
+  "shopify_failed")` FIRST (before the task and audit), logging `{orderCancelId}` and never throwing; a lost trip is
+  made by `healBreakerTrips` in `sweepOrderCancels`: (1) an account with botAutoCancel settings but no
+  `failuresSettledAt` (configured before the breaker) gets it once (`initFailuresSettled`, cap + settings locks) and
+  trips nothing on that sweep — no hard-coded date, so a deploy never trips on today's older failures; (2) per account
+  (groupBy first, ≤ 50 newest rows each, so a noisy account cannot crowd out others) FAILED rows of the last 24 h
+  changed after `failuresSettledAt` trip an untripped breaker or are merged into a tripped one's detail / task; the
+  trip re-checks `failuresSettledAt` under the lock (`guard`), so a re-enable meanwhile wins. `failuresSettledAt` =
+  the later of the clock and the account's newest FAILED updatedAt (Prisma sets updatedAt on the writer's clock), set on
+  a re-enable and on the first save / init. An already-tripped account gets the new order(s) added to the detail
+  (exact dedupe) and to the open task — or a new task if it was resolved by hand. Settings
+  form: two limits + editable currency rows (ISO 4217, > 0, no duplicates), red banner while tripped; OWNER only
+  (server-side `assertCan`). Decisions: saving „Включено“ clears the trip AND resolves its task; saving off keeps the
+  trip; the form must send the trip it showed (`seenTrippedAt`, required, null = none) so a newer trip is never cleared blind
+  (`tripped_meanwhile`); the settings save takes the cap lock then the settings lock (the trip's order);
+  a Shopify FAILED trips even when the owner had already turned it off (shown as tripped); the breaker is checked
+  before the daily cap; the error kind (text before the first ":") is the only part of lastError kept in the detail.
+  No Telegram from the CRM (the generic CRITICAL-alert notifier, if configured by env, is unchanged). Tests:
+  src/server/api/bot-cancel-breaker.test.ts (burst, same customer, high value EUR/CZK/no-limit, Shopify FAILED ×2 → one
+  task, re-enable, non-owner, validation, concurrency at the limit, 61 min / 25 h window edges, whitespace inside an
+  e-mail, a resolved task then a new failure) and bot-cancel-breaker-heal.test.ts (the trip throws once, the next
+  sweep trips; first-sweep initialisation then a lost trip; older than the look-back; merge into a tripped account;
+  the guard after a re-enable); bot-cancel.test.ts uses loose limits and re-enables after its FAILED cases.
 
 ## Open questions
 See SPEC.md §11.

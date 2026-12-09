@@ -1,4 +1,4 @@
-import { BOT_CANCEL_CAP_MAX, PREPAID_REFUSAL_TELEGRAM_NOTE } from "./bot-cancel";
+import { BOT_CANCEL_CAP_MAX, BOT_CANCEL_DEFAULTS, PREPAID_REFUSAL_TELEGRAM_NOTE } from "./bot-cancel";
 import { API_RATE_PER_MINUTE } from "./keys";
 import { STOCK_BATCH_MAX } from "./stock";
 
@@ -162,7 +162,20 @@ export function openApiDocument(baseUrl: string) {
             "order with money received (PREPAID or a partly paid COD order) is never auto-cancelled: 409 reason prepaid with `telegram_note` to paste into Telegram " +
             "verbatim (a person cancels and refunds it). " +
             "Idempotent: repeating the call for an order this bot already cancelled answers 200 with the same body and " +
-            "changes nothing.",
+            "changes nothing. Circuit breaker (owner decision 2026-12-09; limits set by the owner, defaults in " +
+            `brackets): an order total above the per-currency limit (${Object.entries(
+              BOT_CANCEL_DEFAULTS.maxOrderValue,
+            )
+              .map(([c, v]) => `${c} ${v}`)
+              .join(
+                ", ",
+              )}; a currency without a limit is not limited) is refused 409 not_auto_cancellable reason ` +
+            `high_value (no trip). More than maxPerHour (${BOT_CANCEL_DEFAULTS.maxPerHour}) bot cancels in the last 60 ` +
+            `minutes, or more than maxPerCustomerDay (${BOT_CANCEL_DEFAULTS.maxPerCustomerDay}) for the same order ` +
+            "e-mail in 24 hours: the call that would go over is refused 409 auto_cancel_tripped AND auto-cancel turns " +
+            "itself off; a bot cancel that fails in Shopify turns it off too. While off after a trip every call answers " +
+            "409 auto_cancel_tripped (reason hourly_burst | same_customer | shopify_failed) until the owner re-enables it " +
+            "in the CRM — only notify a person.",
           parameters: [
             {
               name: "number",
@@ -216,14 +229,18 @@ export function openApiDocument(baseUrl: string) {
             "404": err("No order with this number and e-mail."),
             "409": {
               description:
-                "Not cancelled: error auto_cancel_disabled (the owner has not turned it on) or not_auto_cancellable " +
-                "(with `reason` and `cancel`).",
+                "Not cancelled: error auto_cancel_disabled (the owner has not turned it on), auto_cancel_tripped (the " +
+                "circuit breaker turned it off — this call or earlier; `reason` hourly_burst | same_customer | " +
+                "shopify_failed; until the owner re-enables it) or not_auto_cancellable (with `reason` and `cancel`).",
               content: {
                 "application/json": {
                   schema: {
                     type: "object",
                     properties: {
-                      error: { type: "string", enum: ["auto_cancel_disabled", "not_auto_cancellable"] },
+                      error: {
+                        type: "string",
+                        enum: ["auto_cancel_disabled", "auto_cancel_tripped", "not_auto_cancellable"],
+                      },
                       message: { type: "string" },
                       reason: {
                         type: "string",
@@ -236,7 +253,15 @@ export function openApiDocument(baseUrl: string) {
                           "not_shopify",
                           "ambiguous",
                           "prepaid",
+                          "high_value",
+                          "hourly_burst",
+                          "same_customer",
+                          "shopify_failed",
                         ],
+                        description:
+                          "not_auto_cancellable: already_cancelled … prepaid, high_value (the order total is above the " +
+                          "owner's limit for its currency). auto_cancel_tripped: hourly_burst, same_customer, " +
+                          "shopify_failed.",
                       },
                       telegram_note: {
                         type: ["string", "null"],
