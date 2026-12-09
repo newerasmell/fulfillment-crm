@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { z } from "zod";
 import { getFormatter, getTranslations } from "next-intl/server";
 import { hrefWith, Tabs } from "@/app/(app)/warehouses/fhb/ui";
 import { Card, PageHeader } from "@/components/ui/PageHeader";
@@ -25,6 +26,7 @@ import { getStockSettings } from "@/server/stock/settings";
 import { warehouseTotals } from "@/server/stock/totals";
 import { logger } from "@/lib/logger";
 import { StockSettingsForm } from "./forms";
+import { ReservedPanel } from "./reserved";
 import { ConnectionChip, monoCls, TesterBadge } from "./ui";
 
 /**
@@ -32,8 +34,10 @@ import { ConnectionChip, monoCls, TesterBadge } from "./ui";
  * column per warehouse and per store, modelled on ZOE Stock. Reads the local mirrors only.
  */
 
-type Params = { view?: string; q?: string; filter?: string; page?: string; p?: string };
+type Params = { view?: string; q?: string; filter?: string; page?: string; p?: string; reserved?: string };
 const BASE = "/products/stock";
+/** ?reserved=<connectionId> (the „заделени“ drill-down): an id or nothing. */
+const ReservedParam = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const NOTICE_KINDS = new Set<string>([
   ...STOCK_ALERT_KINDS,
   ...INBOUND_ALERT_KINDS,
@@ -51,6 +55,8 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
     ? (params.filter as BoardFilter)
     : "all";
   const page = Math.max(1, Number(params.page) || 1);
+  const reserved = ReservedParam.safeParse(params.reserved);
+  const openReserved = reserved.success ? reserved.data : undefined;
   const q = (params.q ?? "").slice(0, 100);
   const keep = {
     view: view === "stock" ? undefined : view,
@@ -95,7 +101,20 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
           </div>
         }
       />
-      {view === "stock" && <WarehouseTotalsCard ctx={ctx} />}
+      {view === "stock" && (
+        <WarehouseTotalsCard
+          ctx={ctx}
+          linkParams={{ ...keep, page: page > 1 ? String(page) : undefined, p: params.p }}
+          openReserved={openReserved}
+        />
+      )}
+      {view === "stock" && openReserved && (
+        <ReservedPanel
+          ctx={ctx}
+          connectionId={openReserved}
+          closeHref={hrefWith(BASE, { ...keep, page: page > 1 ? String(page) : undefined, p: params.p }, {})}
+        />
+      )}
       {view === "movements" ? (
         <Movements ctx={ctx} tabs={tabs} q={q} page={page} />
       ) : view === "notices" ? (
@@ -119,7 +138,16 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
 type Ctx = Awaited<ReturnType<typeof requireAccountContext>>;
 
 /** „Общо в складовете“: units per warehouse and per company at a glance (owner request 2026-11-23). */
-async function WarehouseTotalsCard({ ctx }: { ctx: Ctx }) {
+async function WarehouseTotalsCard({
+  ctx,
+  linkParams,
+  openReserved,
+}: {
+  ctx: Ctx;
+  /** The board's own params, kept when the „заделени“ drill-down opens (?reserved=<connectionId>). */
+  linkParams: Record<string, string | undefined>;
+  openReserved?: string;
+}) {
   const t = await getTranslations("stock.totals");
   const format = await getFormatter();
   // A failure here never takes the board down with it.
@@ -156,10 +184,21 @@ async function WarehouseTotalsCard({ ctx }: { ctx: Ctx }) {
                   </span>
                   <span className="text-right">
                     <strong className="font-mono">{n(w.units)}</strong> {t("units")}
-                    <span className="text-muted">
-                      {" "}
-                      · {t("free", { n: n(w.free) })} · {t("products", { n: w.products })}
-                    </span>
+                    <span className="text-muted"> · {t("free", { n: n(w.free) })} · </span>
+                    {w.reserved > 0 ? (
+                      <Link
+                        href={`${hrefWith(BASE, linkParams, { reserved: w.id })}#reserved`}
+                        title={t("reservedLinkTitle")}
+                        aria-current={openReserved === w.id ? "true" : undefined}
+                        className={`text-accent hover:underline ${openReserved === w.id ? "font-semibold" : ""}`}
+                        data-testid="stock-totals-reserved"
+                      >
+                        {t("reservedLink", { n: n(w.reserved) })}
+                      </Link>
+                    ) : (
+                      <span className="text-muted">{t("reservedLink", { n: 0 })}</span>
+                    )}
+                    <span className="text-muted"> · {t("products", { n: w.products })}</span>
                     {w.stale && <span className="text-warn"> · {t("stale")}</span>}
                   </span>
                 </li>

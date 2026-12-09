@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { StockSource } from "@/generated/prisma/client";
 import { accountDb } from "@/server/db/client";
-import { heldUnits, skuHolds, type SkuHold } from "@/server/warehouse-cases/sku";
+import { FROZEN_UNITS, heldUnits, skuHolds, type SkuHold } from "@/server/warehouse-cases/sku";
 
 /**
  * Stock arithmetic shared by the stock board, the discrepancy sweep and the Shopify inventory push (P5-01, P5-03,
@@ -45,6 +45,14 @@ export function sellableOf(level: { physical: number; free: number }, reserved: 
   return Math.max(0, Math.min(level.free, level.physical - reserved));
 }
 
+/**
+ * Pure: the reservation of a (warehouse, product) as people read it. A frozen product (warehouse-cases/sku.ts)
+ * counts FROZEN_UNITS so that sellable clamps at 0; shown, it blocks what is on the shelf.
+ */
+export function shownReserved(reserved: number, physical: number) {
+  return reserved >= FROZEN_UNITS ? reserved - FROZEN_UNITS + Math.max(0, physical) : reserved;
+}
+
 /** Pure: is a snapshot older than `staleHours`? */
 export function isStale(snapshotAt: Date, staleHours: number, now: Date) {
   return now.getTime() - snapshotAt.getTime() > staleHours * 3_600_000;
@@ -80,14 +88,50 @@ const WAREHOUSE_PICKED: Prisma.FulfillmentWhereInput = {
   OR: [{ manualShipment: { is: null } }, { manualShipment: { is: { kind: "WAREHOUSE" } } }],
 };
 
+/** Why a unit counts as reserved (the reservation breakdown, „Общо в складовете“ → „заделени“). */
+export type ReservationReason = "order" | "queued" | "accepted_after_snapshot";
+
+/** One order's (or shipment's) units of one product reserved at one warehouse. */
+export interface ReservationContribution {
+  connectionId: string;
+  productId: string;
+  quantity: number;
+  reason: ReservationReason;
+  orderId: string;
+  /** The order's status (CrmOrderStatus). */
+  orderStatus: string;
+  /** The shipment's status for "queued" / "accepted_after_snapshot". */
+  shipmentStatus?: string;
+  /** false = not routed yet: the same units are counted at EVERY warehouse that carries the product. */
+  routed: boolean;
+}
+
 /** Units reserved by the CRM's own orders per (connection, product). */
 async function orderReservations(
+  accountId: string,
+  onlyProductIds?: string[],
+  opts: { excludeOrderIds?: string[] } = {},
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const c of await reservationContributions(accountId, onlyProductIds, opts)) {
+    const k = reservationKey(c.connectionId, c.productId);
+    out.set(k, (out.get(k) ?? 0) + c.quantity);
+  }
+  return out;
+}
+
+/**
+ * The single source of truth of the orders' reservations: every (order, warehouse, product) contribution. The sums
+ * per (connection, product) are orderReservations; the breakdown (reserved.ts) groups the same rows by reason, age
+ * and order.
+ */
+export async function reservationContributions(
   accountId: string,
   /** Only these products (the fast sync and a fast push's re-plan): the same numbers, a much smaller read. */
   onlyProductIds?: string[],
   /** Orders left out (the missing-stock evaluation shares the remaining units among these itself). */
   opts: { excludeOrderIds?: string[] } = {},
-): Promise<Map<string, number>> {
+): Promise<ReservationContribution[]> {
   const db = accountDb(accountId);
   const only = onlyProductIds ? { in: onlyProductIds } : undefined;
   const lineWhere = only ? { productId: only } : undefined;
@@ -100,6 +144,8 @@ async function orderReservations(
         ...(opts.excludeOrderIds?.length ? { id: { notIn: opts.excludeOrderIds } } : {}),
       },
       select: {
+        id: true,
+        status: true,
         check: { select: { connectionId: true } },
         lines: { where: lineWhere, select: { productId: true, quantity: true } },
         fulfillments: { select: { status: true } },
@@ -112,6 +158,9 @@ async function orderReservations(
         ...(only ? { lines: { some: fLineWhere } } : {}),
       },
       select: {
+        orderId: true,
+        status: true,
+        order: { select: { status: true } },
         connectionId: true,
         lines: { where: fLineWhere, select: { quantity: true, orderLine: { select: { productId: true } } } },
       },
@@ -123,6 +172,9 @@ async function orderReservations(
         ...(only ? { lines: { some: fLineWhere } } : {}),
       },
       select: {
+        orderId: true,
+        status: true,
+        order: { select: { status: true } },
         connectionId: true,
         submittedAt: true,
         updatedAt: true,
@@ -130,24 +182,44 @@ async function orderReservations(
       },
     }),
   ]);
-  const out = new Map<string, number>();
-  const add = (connectionId: string, productId: string | null, qty: number) => {
-    if (!productId || qty <= 0) return;
-    const k = reservationKey(connectionId, productId);
-    out.set(k, (out.get(k) ?? 0) + qty);
+  const out: ReservationContribution[] = [];
+  const add = (c: ReservationContribution) => {
+    if (c.quantity > 0) out.push(c);
   };
-  const unrouted: { productId: string; quantity: number }[] = [];
+  const unrouted: { productId: string; quantity: number; orderId: string; orderStatus: string }[] = [];
   for (const o of orders) {
     // A queued/accepted shipment is counted below from its own lines; a failed/cancelled one reserves nothing.
     if (o.fulfillments.some((f) => !INACTIVE_SHIPMENT.has(f.status))) continue;
     const routed = o.check?.connectionId ?? null;
     for (const l of o.lines) {
       if (!l.productId) continue;
-      if (routed) add(routed, l.productId, l.quantity);
-      else unrouted.push({ productId: l.productId, quantity: l.quantity });
+      if (routed)
+        add({
+          connectionId: routed,
+          productId: l.productId,
+          quantity: l.quantity,
+          reason: "order",
+          orderId: o.id,
+          orderStatus: o.status,
+          routed: true,
+        });
+      else
+        unrouted.push({ productId: l.productId, quantity: l.quantity, orderId: o.id, orderStatus: o.status });
     }
   }
-  for (const f of queued) for (const l of f.lines) add(f.connectionId, l.orderLine.productId, l.quantity);
+  for (const f of queued)
+    for (const l of f.lines)
+      if (l.orderLine.productId)
+        add({
+          connectionId: f.connectionId,
+          productId: l.orderLine.productId,
+          quantity: l.quantity,
+          reason: "queued",
+          orderId: f.orderId,
+          orderStatus: f.order.status,
+          shipmentStatus: f.status,
+          routed: true,
+        });
 
   // The warehouses that carry each product: unrouted orders and the snapshot times of accepted shipments.
   const productIds = new Set<string>(unrouted.map((u) => u.productId));
@@ -168,7 +240,9 @@ async function orderReservations(
     const k = reservationKey(v.connectionId, v.productId!);
     if (!snapshotOf.has(k)) snapshotOf.set(k, v.stockLevel?.snapshotAt ?? null);
   }
-  for (const u of unrouted) for (const c of carriers.get(u.productId) ?? []) add(c, u.productId, u.quantity);
+  for (const u of unrouted)
+    for (const c of carriers.get(u.productId) ?? [])
+      add({ connectionId: c, ...u, reason: "order", routed: false });
   for (const f of accepted) {
     // When the warehouse accepted it; updatedAt (later or equal) is the conservative fallback.
     const acceptedAt = f.submittedAt ?? f.updatedAt;
@@ -176,7 +250,17 @@ async function orderReservations(
       const pid = l.orderLine.productId;
       if (!pid) continue;
       const snap = snapshotOf.get(reservationKey(f.connectionId, pid));
-      if (snap && acceptedAt > snap) add(f.connectionId, pid, l.quantity);
+      if (snap && acceptedAt > snap)
+        add({
+          connectionId: f.connectionId,
+          productId: pid,
+          quantity: l.quantity,
+          reason: "accepted_after_snapshot",
+          orderId: f.orderId,
+          orderStatus: f.order.status,
+          shipmentStatus: f.status,
+          routed: true,
+        });
     }
   }
   return out;

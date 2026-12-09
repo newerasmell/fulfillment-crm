@@ -956,6 +956,24 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   - Tests: unit (periods, DST, 23:30 Sofia), DB (counts, scopes incl. member / product line / other account, FHB Joy
     in the FHB series, reroute + partial shipment, Postgres time zone fallback) and e2e tests/e2e/home.spec.ts
     (period select in the URL, FHB scope, chart + table). BACKLOG P10-06.
+- 2026-12-09 „Заделени“ drill-down on „Общо в складовете“ (owner request): each warehouse line of the card shows
+  „заделени N“ (a link) next to „свободни“; it opens a panel under the card (?reserved=<connectionId>, the board's
+  ?p= pattern) with age buckets (днес / 1–2 / 3–7 / над 7 дни, calendar days in Account.timezone), units per reason
+  (order not at a warehouse yet, shipment QUEUED/SUBMITTING, ACCEPTED/PROCESSING after the snapshot, SKU hold),
+  order statuses (existing `orderStatus.*` labels), a warning „X бр. от поръчки по-стари от 2 дни — прегледай и
+  откажи“, the double-counting note for unrouted orders, and the contributing orders (oldest first, capped at 200,
+  „N не са показани“) linking to the order page, where cancelling happens. Decisions: one source of truth —
+  `reservationContributions` (levels.ts) returns every (order, warehouse, product) contribution and
+  `orderReservations`/`crmReservations` now sum it; the card and the drill-down read the same cells
+  (`totalsScope` in totals.ts: header company scope, product line, first link per product and warehouse with a
+  number). The card's N is what the CRM holds (`shownReserved`): a frozen product (FROZEN_UNITS internally) is shown
+  as its shelf units, so the number stays readable; it equals the drill-down's total (tested), while „свободни“ keeps
+  its clamped meaning. Company scope: every contribution counts (a warehouse of company A may ship company B's
+  order) in the total, by reason and unrouted; only the member's own orders (activeCompanyId, else companyScope —
+  never the product line) are named and split by status and age; the rest show as one line „N бр. от поръчки на
+  други фирми“ (otherCompanyUnits / otherCompanyOrders). A failed read shows an inline error card (logged). Reads the cells' products only (chunks of 5000); ?reserved= is
+  Zod-validated. Contributions carry orderStatus (+ shipmentStatus for shipments). Reads only, no migration, no new
+  dependency. Tests: src/server/stock/reserved.test.ts (incl. a table pinning crmReservations' exact values per rule).
 
 ## Open questions
 See SPEC.md §11.
