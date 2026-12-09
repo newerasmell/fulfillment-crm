@@ -68,6 +68,22 @@ export async function reportQuery<T>(accountId: string, query: Prisma.Sql): Prom
   });
 }
 
+/**
+ * Several aggregate queries of one account in ONE read-only transaction (same safety as reportQuery), run in order —
+ * one connection instead of one per query (Начало runs its window, COD and chart queries this way).
+ */
+export async function reportQueries(accountId: string, queries: Prisma.Sql[]): Promise<unknown[][]> {
+  if (!accountId) throw new TenantScopeError("accountId is required");
+  if (queries.length === 0) return [];
+  return basePrisma().$transaction(async (tx) => {
+    await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
+    await tx.$executeRaw`SELECT set_config('app.account_id', ${accountId}, TRUE), set_config('app.bypass_rls', 'off', TRUE), set_config('statement_timeout', '20000', TRUE)`;
+    const out: unknown[][] = [];
+    for (const q of queries) out.push(await tx.$queryRaw<unknown[]>(q));
+    return out;
+  });
+}
+
 /** Pure: a SQL numeric sum (as text) to cents, so sums of one currency never drift. */
 export const toCents = (v: string | number | null | undefined) =>
   v == null || v === "" ? 0 : Math.round(Number(v) * 100);

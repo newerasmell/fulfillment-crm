@@ -93,6 +93,9 @@ try {
   // „Блокирани в склад“: its own group and OWNER (tests/e2e/stuck-warehouse.spec.ts).
   const { seedStuck } = await import("../tests/e2e/seed-stuck");
   const stuckOwner = await seedStuck();
+  // Начало (2026-12-09 redesign): its own group and OWNER (tests/e2e/home.spec.ts).
+  const { seedHome } = await import("../tests/e2e/seed-home");
+  const homeOwner = await seedHome();
   // The web app only enqueues; the queue schema is created here because no worker runs during e2e.
   const { createBoss, ensureQueues } = await import("@/server/jobs/boss");
   const boss = createBoss({ worker: true });
@@ -156,6 +159,9 @@ try {
       E2E_STUCK_EMAIL: stuckOwner.email,
       E2E_STUCK_PASSWORD: stuckOwner.password,
       E2E_STUCK_TOTP: stuckOwner.totp,
+      E2E_HOME_EMAIL: homeOwner.email,
+      E2E_HOME_PASSWORD: homeOwner.password,
+      E2E_HOME_TOTP: homeOwner.totp,
     },
   });
   status = run.status ?? 1;

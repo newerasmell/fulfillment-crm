@@ -75,3 +75,19 @@ export function zonedDay(d: Date, tz: string): string {
   const p = wallClock(d.getTime(), tz);
   return `${String(p.year).padStart(4, "0")}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
+
+/** The instant at which the zone's wall clock shows `msIntoDay` ms after midnight of day YYYY-MM-DD (DST-safe). */
+export function zonedInstant(ymd: string, msIntoDay: number, tz: string): Date {
+  const [y, m, d] = ymd.split("-").map(Number) as [number, number, number];
+  const guess = Date.UTC(y, m - 1, d) + msIntoDay;
+  let t = guess - offsetAt(guess, tz);
+  const again = guess - offsetAt(t, tz);
+  if (again !== t) t = again;
+  return new Date(t);
+}
+
+/** Milliseconds since local midnight of an instant in the zone (wall clock, so 23:30 is 23.5 h on any day). */
+export function zonedMsIntoDay(d: Date, tz: string): number {
+  const p = wallClock(d.getTime(), tz);
+  return ((p.hour * 60 + p.minute) * 60 + p.second) * 1000 + (d.getTime() % 1000);
+}

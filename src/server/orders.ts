@@ -261,60 +261,11 @@ export async function getOrder(actor: Actor & { companyScope: CompanyScope }, id
   return { ...order, alerts };
 }
 
-/** Начало: attention numbers and today vs yesterday (server local day, UTC on Render). */
-export async function dashboardSummary(ctx: Ctx, now = new Date()) {
-  const db = accountDb(ctx.accountId);
-  const scope = companyFilter(ctx);
-  const startToday = new Date(now);
-  startToday.setHours(0, 0, 0, 0);
-  const startYesterday = new Date(startToday.getTime() - 86_400_000);
-
-  const dayStats = async (from: Date, to: Date) => {
-    // Orders still waiting for their store's tag are not counted (not work yet; they may never be confirmed).
-    const where = {
-      ...scope,
-      placedAt: { gte: from, lt: to },
-      status: { notIn: ["CANCELLED" as const, "AWAITING_TAG" as const, "QTY_HOLD" as const] },
-    };
-    const [orders, items, countries, cod] = await Promise.all([
-      db.order.count({ where }),
-      db.orderLine.aggregate({ where: { order: where }, _sum: { quantity: true } }),
-      db.order.groupBy({ by: ["countryCode"], where }),
-      db.order.groupBy({
-        by: ["currency"],
-        where: { ...where, paymentMethod: "COD" },
-        _sum: { codAmount: true },
-      }),
-    ]);
-    return {
-      orders,
-      items: items._sum.quantity ?? 0,
-      countries: countries.filter((c) => c.countryCode).length,
-      cod: cod.map((c) => ({ currency: c.currency, amount: Number(c._sum.codAmount ?? 0) })),
-    };
-  };
-
+/** „Изисква внимание“ on Начало (the other home numbers live in src/server/dashboard). */
+export async function dashboardSummary(ctx: Ctx) {
   const counts = await orderTabCounts(ctx, {});
   // The same orders as the "С грешки" tab (open order tasks, in this scope).
-  const errors = counts.issues;
-  const [today, yesterday, recent] = await Promise.all([
-    dayStats(startToday, new Date(startToday.getTime() + 86_400_000)),
-    dayStats(startYesterday, startToday),
-    db.order.findMany({
-      where: { ...scope, status: { not: "AWAITING_TAG" } },
-      select: {
-        id: true,
-        number: true,
-        customerName: true,
-        status: true,
-        createdAt: true,
-        store: { select: { name: true } },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 8,
-    }),
-  ]);
-  return { attention: { review: counts.review, blocked: counts.blocked, errors }, today, yesterday, recent };
+  return { attention: { review: counts.review, blocked: counts.blocked, errors: counts.issues } };
 }
 
 /** The orders list the order page was opened from (tab + filters), carried in the order page URL. */

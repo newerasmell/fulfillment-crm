@@ -878,6 +878,50 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   Removed the dead prepaid branch of the sender's task; ShopifyOrderCancel.prepaid is always false (kept for
   compatibility).
 
+- 2026-12-09 Начало redesign (owner spec; done, BACKLOG P10-06): the page follows the header warehouse switcher and the sidebar company scope
+  (the ORDER's company, as on Товарителници / Справки); queries in `src/server/dashboard/`: the four time windows, COD
+  and the chart run as three statements in ONE read-only transaction (`reportQueries` in src/server/reports/sql.ts —
+  RLS + explicit accountId), index range scans per window on the new `Fulfillment (accountId, submittedAt)` and
+  `(accountId, shippedAt)` indexes (migration 20261209090000_dashboard_indexes, additive). Days are
+  the ACCOUNT's time zone (Account.timezone, default Europe/Sofia; fixes the old server-`setHours` day), DST-safe via
+  `src/lib/tz.ts` (`zonedInstant`, `zonedMsIntoDay` added). Decisions:
+  - „спрямо вчера“ = yesterday from 00:00 up to the same wall-clock time as now (clamped on DST nights).
+  - Warehouse scope: an order belongs to FHB / euShipments when it has an ACTIVE shipment (not SUBMIT_FAILED /
+    CANCELLED — the DB guard crm_fulfillment_one_active allows one per order, so an order is at one warehouse at most;
+    a live FHB + live euShipments pair cannot exist) at one of that warehouse's connections; orders not yet at any
+    warehouse count only under „Всички складове“ (hint at the foot of the page). Shipments filter by connection type.
+  - Поръчки = placed in the window, every status but CANCELLED (AWAITING_TAG and QTY_HOLD included, shown as „от тях:
+    N чакат таг · M задържани“, ICU plurals); Продадени бройки = their units — under a warehouse scope the scoped
+    shipment's FulfillmentLine quantities (the order's lines when it has no line rows); Държави = distinct countries.
+  - Товарителници = shipments with `submittedAt` in the window (set only when the warehouse ACCEPTED it, so never
+    accepted ones have none), minus inactive ones (CANCELLED = annulled AWB, SUBMIT_FAILED; a past day's count can drop
+    when an AWB is annulled later). Изпратени = `shippedAt` in the window, same active-shipment rule (not CANCELLED /
+    SUBMIT_FAILED). Куриери = distinct carriers (case-insensitive) of those handed or shipped shipments (FHB stores
+    carrier codes, euShipments names). One rule everywhere: inactive shipments never count.
+  - Наложен платеж (Днес / Вчера до HH:MM) = by shipments handed to a warehouse that day, like euShipments' "Преглед
+    наложен платеж", counted once per order: every FHB / euShipments payload carries the order's whole COD (no split
+    COD) and only one shipment per order is active, so this equals the COD board's per-shipment figure (DISTINCT ON
+    keeps it so if reships are ever allowed). The COD board's expected amount (local currency, whole units for
+    HUF/CZK), per currency, never summed across currencies (an EUR total comes with the exchange-rates work).
+  - За период (`?period=`, server-rendered; a small client select navigates): default „Последните 7 дни“ (current,
+    never empty on Monday morning). Rolling presets compare with the n days just before; тази/предната седмица with the
+    same weekdays a week earlier; този месец with the same days of the previous month (clamped to its end); предния
+    месец with the whole month before (lengths may differ by up to 3 days). A period that ends today is cut at now and
+    its previous period at the same wall-clock time. Change shown as „увеличение: +22% (+2)“ / „намаление: −20% (−117)“
+    (ok / block tokens plus ▲▼ and the word, never colour-only); previous 0 → „увеличение: +3 (преди: 0)“.
+  - Графика: last 30 days by day handed (`submittedAt`, account time zone), inline SVG (no library), token colours
+    (FHB violet, euShipments teal, total ink) in both themes; under „Всички“ one line per warehouse + total with a
+    legend and the total's value above each point (per-warehouse values in the hover tooltip and the table); with one
+    warehouse a single labelled line. Accessible: role=img + title/desc (useId ids), each series its own marker
+    (total ◆, FHB ●, euShipments ■) and dash pattern, mirrored in the legend; a visible „Покажи като таблица“
+    (<details>) data table; horizontal scroll inside the card on phones. A zone Postgres does not know (old aliases
+    such as Asia/Calcutta that Intl still accepts) falls back to Europe/Sofia for the whole page.
+  - Последни поръчки: by placedAt (desc), now INCLUDING AWAITING_TAG orders with their „Чака таг“ chip (they are
+    counted in today's orders now); same warehouse scope rule. `dashboardSummary` keeps only the attention counts.
+  - Tests: unit (periods, DST, 23:30 Sofia), DB (counts, scopes incl. member / product line / other account, FHB Joy
+    in the FHB series, reroute + partial shipment, Postgres time zone fallback) and e2e tests/e2e/home.spec.ts
+    (period select in the URL, FHB scope, chart + table). BACKLOG P10-06.
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —
@@ -917,6 +961,7 @@ See SPEC.md §11.
 - P1-06 orders list (tabs with counts, search, store/country/payment filters, paging), read-only order detail,
   Начало with attention numbers, today vs yesterday KPIs, COD by currency, recent orders. E2E with synthetic
   fixtures (tests/e2e/shopify.spec.ts, seed in tools/e2e.ts).
+
 
 ## Next
 - GATE P1-G1 (owner): Shopify Dev Dashboard → create one app in the organisation that owns the stores, the scopes
