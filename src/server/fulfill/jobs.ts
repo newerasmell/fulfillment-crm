@@ -31,7 +31,11 @@ export async function registerFulfillWorkers(boss: PgBoss, opts: { pollingInterv
       const status = await processOrderCancel(id);
       logger.info({ orderCancelId: id, status }, "shopify order cancel processed");
     }
-    if (s.stale) logger.info({ stale: s.stale, ready: s.ready.length }, "shopify order cancel sweep");
+    if (s.stale || s.tripped)
+      logger.info(
+        { stale: s.stale, ready: s.ready.length, tripped: s.tripped },
+        "shopify order cancel sweep",
+      );
   });
   await boss.work(QUEUES.shopifyWeightWrite.name, opts, async () => {
     const s = await sweepWeightWrites();

@@ -39,7 +39,10 @@ export async function revokeApiKeyAction(id: string): Promise<{ ok: true } | { e
   }
 }
 
-/** The support bot's auto-cancel switch and daily cap (OWNER only; audit-logged). */
+/**
+ * The support bot's auto-cancel switch, daily cap and circuit-breaker limits (OWNER only, checked again in
+ * saveBotCancelSettings; audit-logged). Saving "on" clears a trip.
+ */
 export async function saveBotCancelSettingsAction(
   raw: z.input<typeof BotCancelSettingsInput>,
 ): Promise<{ ok: true } | { error: string }> {
@@ -52,6 +55,7 @@ export async function saveBotCancelSettingsAction(
     return { ok: true };
   } catch (err) {
     if (err instanceof ForbiddenError) return { error: "forbidden" };
+    if (err instanceof DomainError) return { error: err.code };
     throw err;
   }
 }

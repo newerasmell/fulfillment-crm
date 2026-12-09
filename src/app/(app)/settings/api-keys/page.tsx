@@ -9,7 +9,8 @@ import { BotCancelSettingsForm, CreateApiKeyForm, RevokeApiKey } from "./ui";
 
 /**
  * „API ключове“: keys for outside tools (the support bot), created and revoked here (owner 2026-12-01), and the bot's
- * auto-cancel switch + daily cap (owner decision 2026-12-08; only an OWNER changes it or creates a cancel key).
+ * auto-cancel switch + daily cap (owner decision 2026-12-08; only an OWNER changes it or creates a cancel key) and its
+ * circuit breaker (owner decision 2026-12-09: limits, and a red banner while it is tripped).
  */
 export default async function ApiKeysPage() {
   const ctx = await requireAccountContext("credentials.write");
@@ -26,7 +27,26 @@ export default async function ApiKeysPage() {
         <CreateApiKeyForm owner={owner} />
       </Card>
       <Card>
-        <BotCancelSettingsForm owner={owner} enabled={bot.enabled} dailyCap={bot.dailyCap} />
+        <BotCancelSettingsForm
+          owner={owner}
+          enabled={bot.enabled}
+          dailyCap={bot.dailyCap}
+          maxPerHour={bot.maxPerHour}
+          maxPerCustomerDay={bot.maxPerCustomerDay}
+          maxOrderValue={bot.maxOrderValue}
+          trip={
+            bot.trippedAt && bot.trippedReason
+              ? {
+                  at: bot.trippedAt,
+                  when: when(new Date(bot.trippedAt)),
+                  reason: bot.trippedReason,
+                  orders: bot.trippedDetail?.orders ?? [],
+                  limit: bot.trippedDetail?.limit ?? null,
+                  error: bot.trippedDetail?.error ?? null,
+                }
+              : null
+          }
+        />
       </Card>
       <Card>
         <p className="m-0 mb-3 text-sm text-muted">
