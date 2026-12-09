@@ -107,14 +107,57 @@
       "attention": "Needs attention",
       "empty": "No orders yet. Connect a store under Stores.",
       "today": "Today",
+      "todayHint": "Day in the account time zone ({tz}). Compared with yesterday up to {time}.",
       "kpi": {
         "orders": "Orders",
-        "items": "Items sold",
+        "items": "Units sold",
+        "shipments": "Shipments",
+        "shipped": "Shipped",
         "countries": "Countries",
+        "couriers": "Couriers",
         "cod": "Cash on delivery"
       },
+      "ofThem": "of which: {parts}",
+      "awaitingTag": "{count, plural, one {# awaiting its tag} other {# awaiting their tag}}",
+      "qtyHold": "{count, plural, one {# held} other {# held}}",
       "vsYesterday": "vs yesterday: {delta}",
-      "recent": "Recent orders"
+      "cod": {
+        "currency": "Currency",
+        "today": "Today",
+        "yesterday": "Yesterday to {time}",
+        "empty": "No COD shipments handed to a warehouse today or yesterday.",
+        "hint": "By shipments handed to a warehouse that day, in the destination's local currency."
+      },
+      "period": {
+        "title": "For a period",
+        "label": "Period",
+        "range": "{from} – {to} vs {prevFrom} – {prevTo}",
+        "options": {
+          "thisWeek": "This week",
+          "lastWeek": "Last week",
+          "last7": "Last 7 days",
+          "last30": "Last 30 days",
+          "thisMonth": "This month",
+          "lastMonth": "Last month"
+        },
+        "up": "increase: {change}",
+        "down": "decrease: {change}",
+        "same": "no change",
+        "fromZero": "increase: {change} (before: 0)"
+      },
+      "chart": {
+        "title": "Shipments per day",
+        "subtitle": "Last 30 days, by the day handed to the warehouse.",
+        "total": "Total",
+        "fhb": "FHB",
+        "eu": "euShipments",
+        "day": "Day",
+        "table": "Show as a table",
+        "desc": "{days} days, {total} shipments in total, at most {max} in a day."
+      },
+      "recent": "Recent orders",
+      "scopeHint": "“All warehouses” shows every order and shipment. With FHB or euShipments only that warehouse's shipments count, and only orders with a shipment there — orders not yet handed to any warehouse count only under “All warehouses”.",
+      "warehouseAll": "All warehouses"
     },
     "placeholder": "This screen is built in phase {phase}.",
     "orders": "Orders",
