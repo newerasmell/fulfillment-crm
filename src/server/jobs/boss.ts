@@ -19,6 +19,11 @@ export function createBoss(opts: { url?: string; worker: boolean }) {
   });
 }
 
+/** Cron in UTC unless the queue names a time zone (e.g. the ECB rates at 16:31 Europe/Berlin). */
+function schedule(boss: PgBoss, q: QueueDef, cron: string) {
+  return q.cronOptions ? boss.schedule(q.name, cron, null, q.cronOptions) : boss.schedule(q.name, cron);
+}
+
 export async function ensureQueues(boss: PgBoss, defs: QueueDef[] = Object.values(QUEUES)) {
   if (!(await boss.getQueue(DEAD_LETTER_QUEUE))) {
     await boss.createQueue(DEAD_LETTER_QUEUE, { retryLimit: 0, retentionSeconds: 60 * 60 * 24 * 30 });
@@ -44,12 +49,12 @@ export async function ensureQueues(boss: PgBoss, defs: QueueDef[] = Object.value
         );
         await boss.deleteQueue(q.name);
         await boss.createQueue(q.name, q.options);
-        if (q.cron) await boss.schedule(q.name, q.cron);
+        if (q.cron) await schedule(boss, q, q.cron);
         continue;
       }
       await boss.updateQueue(q.name, rest);
     } else await boss.createQueue(q.name, q.options);
-    if (q.cron) await boss.schedule(q.name, q.cron);
+    if (q.cron) await schedule(boss, q, q.cron);
   }
 }
 

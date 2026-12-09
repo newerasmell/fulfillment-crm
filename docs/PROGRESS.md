@@ -975,6 +975,43 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   Zod-validated. Contributions carry orderStatus (+ shipmentStatus for shipments). Reads only, no migration, no new
   dependency. Tests: src/server/stock/reserved.test.ts (incl. a table pinning crmReservations' exact values per rule).
 
+- 2026-12-09 COD total in EUR (owner request: one total over every currency, official ECB daily reference rates,
+  fetched automatically). New global table `FxRate` (date, currency, perEur, fetchedAt; unique (date, currency);
+  migration 20261209120000_fx_rates, additive, tested on a database with existing rows) — public reference data like
+  ApiSpecVersion: no accountId/RLS, in GLOBAL_MODELS, read and written only with systemDb() (src/server/fx/rates.ts).
+  Worker queue `fx.ecbRates` 16:31 + 18:31 Europe/Berlin (QueueDef gained `cronOptions` {tz, missed}); first run also
+  loads the 90-day history (INTEGRATION_NOTES §9). Наложен платеж: bold „Общо в EUR“ footer row in „Суми по валута“
+  (each money column + Пратки) with the hint „≈ по курс на ЕЦБ от {date}“ (oldest rate date used), „BGN по фиксиран
+  курс 1,95583“ when BGN appears, „без {CUR} — няма курс“ per currency without a rate; „По фирми“ gets a bold
+  „{фирма} · Общо в EUR“ row under each company that has more than EUR alone (a column would repeat on every
+  currency row). Shown only when there is a non-EUR currency. CSV: two columns appended after the existing ones,
+  `expected_cod_eur` (latest rate, empty without one) and `fx_rate_date` (ECB reference date of that rate, empty for
+  EUR and BGN) — a total line would break the one-row-per-shipment file. The CSV is converted and rounded to cents
+  per row, while the page converts each currency's total once, so a sum of the CSV column can differ from the page's
+  EUR total by a few cents. Decision: totals use the
+  latest available rate, not the delivery-date rate; `toEur(amount, cur, rates, on?)` supports a date for later use.
+  Exported for reuse: `toEur`, `eurTotals`, `fxRatesFrom`, `isCurrencyCode` (pure, src/server/fx/convert.ts),
+  `loadLatestFxRates`, and `codEurTotal` (src/server/cod/board.ts). BACKLOG: P10-07 (P10-06 is the home dashboard).
+  Начало: the COD table „Наложен платеж“ (Днес / Вчера by currency) gets the same bold „Общо в EUR“ row over both
+  columns (`homeDashboard().codEur`, latest ECB rates, BGN fixed) and the same hint under it (rate date, BGN, missing
+  currencies, no currency), only when a currency other than EUR is shown; i18n reuses `cod.eur.*`. Both pages take
+  these rules from one pure module, src/server/fx/display.ts (`needsEurTotal`, `eurHintParts` → keys + params,
+  `eurNothingConverted`): when nothing could be converted (only currencies without a rate) the EUR cells show „—“,
+  not 0,00 €. Начало loads the rates only when its COD table has a currency other than EUR / BGN, and a failed load
+  never fails the page (EUR and BGN stay summed, the rest is named). The dashboard's COD query now groups by the
+  upper-cased currency (eur and EUR are one row). No home e2e assertion: its seed has EUR COD only.
+  Audit fixes (same day): the download is capped while reading (Content-Length over 2 MB refused up front, otherwise
+  the stream is counted and cancelled past the cap; timeout → `timeout`); each rate entry is validated on its own (a
+  bad one is dropped and logged, only a day with no valid rate fails the file); sync health in the global
+  ApiWatchSource row `ECB_FX` — a WARNING `fx.ecb_stale` to every group when the newest rate is over 3 working days
+  old or 4 runs in a row failed, at most once per 24 h per group (src/server/fx/health.ts); the first-load job is
+  queued only by the real worker (`fx: { firstLoad: true }` in src/worker/main.ts), so tests never reach the ECB;
+  the "—" bucket (no expected COD) is labelled „без валута“, never asks for an EUR total and is not a missing
+  currency (hint „без валута — не е включено“); with shipments left out, Пратки in the EUR row reads „4 / 5“
+  (converted / all); the migration runs in BEGIN … COMMIT. Re-audit: lastError and the alert hold only a short reason
+  code (timeout, HTTP <n>, network, too_large, unexpected_shape; the full message is logged only — a proxy error can
+  carry a URL with credentials); an open `fx.ecb_stale` alert is updated in place when the reason changes.
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —

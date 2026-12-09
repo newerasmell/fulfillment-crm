@@ -4,6 +4,8 @@ import { assertCan } from "@/server/auth/rbac";
 import { companyFilter } from "@/server/companies";
 import { accountDb, systemDb } from "@/server/db/client";
 import { raiseAlertOnce } from "@/server/fhb/apply";
+import { eurTotals, toEur, type FxRates } from "@/server/fx/convert";
+import { loadLatestFxRates } from "@/server/fx/rates";
 import { WINDOWS as FHB_WINDOWS } from "@/server/fhb/sync";
 import { getReturnsCodSettings } from "@/server/returns/settings";
 import type { BoardCtx } from "@/server/returns/board";
@@ -41,6 +43,14 @@ export interface CodFilter {
 }
 
 const num = (d: Prisma.Decimal | null) => (d == null ? null : Number(d));
+
+/** The money columns of Totals, summed into one EUR total (owner request 2026-12-09). */
+export const COD_MONEY_KEYS = ["expected", "received", "paid", "outstanding"] as const;
+
+/** Per-currency COD totals → one EUR total with the latest ECB rates (BGN fixed, EUR as is, missing reported). */
+export function codEurTotal(totals: readonly Totals[], rates: FxRates) {
+  return eurTotals(totals, COD_MONEY_KEYS, rates);
+}
 
 async function loadRows(
   accountId: string,
@@ -261,12 +271,18 @@ export async function listCod(ctx: BoardCtx, f: CodFilter = {}, now = new Date()
       .get("all")
       ?.values() ?? []),
   ];
+  // ECB reference rates are global data; a failed read yields no rates (the page then says "no rate").
+  const rates = await loadLatestFxRates();
   const byCompany = [...totalsBy(inTab.map((r) => ({ key: r.shipment.order.companyId ?? "", row: r.row })))]
-    .map(([companyId, m]) => ({
-      companyId,
-      company: companyId ? (companyName.get(companyId) ?? "—") : "—",
-      totals: [...m.values()] as Totals[],
-    }))
+    .map(([companyId, m]) => {
+      const totals = [...m.values()] as Totals[];
+      return {
+        companyId,
+        company: companyId ? (companyName.get(companyId) ?? "—") : "—",
+        totals,
+        eur: codEurTotal(totals, rates),
+      };
+    })
     .sort((a, b) => a.company.localeCompare(b.company));
   return {
     settings,
@@ -274,6 +290,8 @@ export async function listCod(ctx: BoardCtx, f: CodFilter = {}, now = new Date()
     buckets,
     mismatches,
     byCurrency,
+    /** All currencies of byCurrency in EUR (latest ECB rates), with the currencies that have no rate. */
+    eurTotal: codEurTotal(byCurrency, rates),
     byCompany,
     total: inTab.length,
     rows: inTab.slice(0, 500).map((r) => toView(r, companyName)),
@@ -309,6 +327,14 @@ export async function exportCodCsv(ctx: BoardCtx, f: CodFilter = {}, now = new D
   const tab = f.tab ?? "all";
   const companies = await accountDb(ctx.accountId).company.findMany({ select: { id: true, name: true } });
   const companyName = new Map(companies.map((c) => [c.id, c.name]));
+  const rates = await loadLatestFxRates();
+  // Per row, rounded to cents (a sum of this column can differ by a few cents from the page's EUR total, which
+  // converts each currency's total once). fx_rate_date is the ECB reference date; empty for EUR and BGN (fixed rate).
+  const eurOf = (amount: number | undefined, currency: string | undefined) => {
+    if (amount == null || !currency) return ["", ""];
+    const v = toEur(amount, currency, rates);
+    return v.ok ? [v.eur.toFixed(2), v.rateDate ?? ""] : ["", ""];
+  };
   const header = [
     "order",
     "shipment",
@@ -328,6 +354,9 @@ export async function exportCodCsv(ctx: BoardCtx, f: CodFilter = {}, now = new D
     "paid_at",
     "payout_protocol",
     "mismatch",
+    // Last so existing column positions stay; latest ECB rate, empty when the currency has no rate.
+    "expected_cod_eur",
+    "fx_rate_date",
   ];
   const lines = rows
     .filter((r) => tabMatch(tab, r.row) && (!f.bucket || r.row.bucket === f.bucket))
@@ -352,6 +381,7 @@ export async function exportCodCsv(ctx: BoardCtx, f: CodFilter = {}, now = new D
         iso(v.vendor.paidAt),
         v.vendor.protocol ?? "",
         v.mismatch ?? "",
+        ...eurOf(v.expected?.amount, v.expected?.currency),
       ];
     });
   return [header, ...lines];

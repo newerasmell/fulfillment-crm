@@ -52,7 +52,8 @@ describe("spec watcher (DB)", () => {
 
   beforeAll(async () => {
     await systemDb().apiSpecVersion.deleteMany({});
-    await systemDb().apiWatchSource.deleteMany({});
+    // Not the ECB rates row (src/server/fx/health.ts): it is not a watcher source.
+    await systemDb().apiWatchSource.deleteMany({ where: { id: { not: "ECB_FX" } } });
     const mk = async (n: string) =>
       (
         await bootstrapOwner({

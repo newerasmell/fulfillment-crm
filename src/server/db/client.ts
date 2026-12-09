@@ -23,6 +23,8 @@ const GLOBAL_MODELS = new Set<string>([
   "LoginAttempt",
   "ApiSpecVersion",
   "ApiWatchSource",
+  // ECB reference rates (src/server/fx): public, the same for every account; read and written with systemDb().
+  "FxRate",
 ]);
 
 const UNIQUE_WHERE_OPS = new Set(["findUnique", "findUniqueOrThrow", "update", "delete", "upsert"]);

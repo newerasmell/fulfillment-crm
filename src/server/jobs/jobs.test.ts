@@ -35,6 +35,12 @@ describe("worker queues (pg-boss)", () => {
     await registerWorkers({
       boss,
       pollingIntervalSeconds: 0.5,
+      // No first ECB load (firstLoad unset) and no network even if an fx.ecbRates job ran.
+      fx: {
+        fetchImpl: async () => {
+          throw new Error("no network in tests");
+        },
+      },
       resolveTransport: () => ({
         send: async (call) => {
           sent.push(call.idempotencyKey);

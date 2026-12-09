@@ -1,4 +1,4 @@
-import type { Queue } from "pg-boss";
+import type { Queue, ScheduleOptions } from "pg-boss";
 
 /** Jobs that used up their retries land here and wait for a person (Settings → System jobs). */
 export const DEAD_LETTER_QUEUE = "dead_letters";
@@ -6,8 +6,10 @@ export const DEAD_LETTER_QUEUE = "dead_letters";
 export interface QueueDef {
   name: string;
   options: Omit<Queue, "name">;
-  /** Cron (UTC) if the queue is scheduled. */
+  /** Cron (UTC unless cronOptions.tz says otherwise) if the queue is scheduled. */
   cron?: string;
+  /** Schedule options: a time zone for a local-time cron, what to do about runs missed while the worker was down. */
+  cronOptions?: Pick<ScheduleOptions, "tz" | "missed">;
 }
 
 /**
@@ -316,6 +318,17 @@ export const QUEUES = {
     name: "cod.sweep",
     options: { retryLimit: 0, policy: "stately", expireInSeconds: 1800 },
     cron: "37 * * * *",
+  },
+  /**
+   * ECB reference rates (EUR totals on Наложен платеж): daily at 16:31 Europe/Berlin, after the ECB publishes
+   * (~16:00 CET), plus a second run at 18:31 in case the first was early or failed. Public read-only GET, no key;
+   * failures only log a warning and the stored rates stay (src/server/fx/ecb.ts).
+   */
+  fxEcbRates: {
+    name: "fx.ecbRates",
+    options: { retryLimit: 0, policy: "stately", expireInSeconds: 300 },
+    cron: "31 16,18 * * *",
+    cronOptions: { tz: "Europe/Berlin", missed: "once" },
   },
   /** Labels (P7): every 10 min — tracking of label shipments (Joy GET /shipment, AWB waybills-history) and
    * fetching AWB labels not stored yet. Read calls only. */

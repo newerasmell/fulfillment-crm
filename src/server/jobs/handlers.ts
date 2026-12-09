@@ -17,6 +17,7 @@ import { registerOverrideWorkers } from "@/server/override/jobs";
 import { registerStockWorkers } from "@/server/stock/jobs";
 import { registerReturnsCodWorkers } from "@/server/returns/jobs";
 import { registerLabelWorkers } from "@/server/labels/jobs";
+import { registerFxWorkers, type FxWorkerOptions } from "@/server/fx/jobs";
 import { registerAiWorkers } from "@/ai/jobs";
 import { QUEUES } from "./queues";
 
@@ -25,6 +26,8 @@ export interface WorkerDeps {
   /** Vendor transports per connection; registered by the adapters from phase 2 on. */
   resolveTransport: TransportResolver;
   pollingIntervalSeconds?: number;
+  /** ECB rates job: transport and whether to queue the first load (only the real worker does). */
+  fx?: FxWorkerOptions;
 }
 
 export interface PingData {
@@ -91,6 +94,7 @@ export async function registerWorkers(deps: WorkerDeps) {
   await registerStockWorkers(boss, opts);
   await registerReturnsCodWorkers(boss, opts);
   await registerLabelWorkers(boss, opts);
+  await registerFxWorkers(boss, opts, deps.fx);
   await registerAiWorkers(boss, opts);
 
   await boss.work(QUEUES.outboxSweep.name, opts, async () => {

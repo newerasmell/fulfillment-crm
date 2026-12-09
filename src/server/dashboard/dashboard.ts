@@ -1,6 +1,8 @@
 import { Prisma } from "@/generated/prisma/client";
 import { SCOPE_TYPES } from "@/components/shell/scope";
 import { WHOLE_UNIT_COD_CURRENCIES } from "@/lib/cod-rounding";
+import { EMPTY_FX_RATES, eurTotals, isCurrencyCode } from "@/server/fx/convert";
+import { loadLatestFxRates } from "@/server/fx/rates";
 import { DEFAULT_TIMEZONE, safeTimeZone } from "@/lib/tz";
 import type { CompanyScope } from "@/server/companies";
 import { accountDb } from "@/server/db/client";
@@ -196,7 +198,8 @@ function codSql(ctx: DashCtx, today: Span, yesterday: Span, company: Prisma.Sql)
       ${shipmentsFrom(ctx, company, "submittedAt", Prisma.sql`AND f.status::text NOT IN (${Prisma.join(INACTIVE)}) AND o."paymentMethod" = 'COD'`)}
        ORDER BY w.i, f."orderId", f."submittedAt"
     ), r AS (
-      SELECT i, currency,
+      -- One row per currency whatever its spelling in the order (eur / EUR): grouped and returned upper-cased.
+      SELECT i, upper(currency) AS currency,
              CASE WHEN upper(currency) IN (${Prisma.join([...WHOLE_UNIT_COD_CURRENCIES])}) THEN round(amount)
                   ELSE amount END AS amount
         FROM s WHERE amount IS NOT NULL
@@ -372,6 +375,13 @@ async function build(ctx: DashCtx, period: Period, now: Date, tz: string) {
       : Promise.resolve([[], [], []] as unknown[][]),
     recentOrders(ctx),
   ]);
+  const cod = parseCod(results[1] as CodRaw[]);
+  // ECB reference rates (global data, src/server/fx) only when the table has a currency other than EUR / BGN (those
+  // need no market rate). A failed read never fails the page: those currencies are then named as missing.
+  const needsRates = cod.some(
+    (c) => isCurrencyCode(c.currency) && !["EUR", "BGN"].includes(c.currency.toUpperCase()),
+  );
+  const rates = needsRates ? await loadLatestFxRates().catch(() => EMPTY_FX_RATES) : EMPTY_FX_RATES;
   const [today, yesterday, current, previous] = parseStats(results[0] as StatsRow[], spans.length) as [
     WindowStats,
     WindowStats,
@@ -386,7 +396,9 @@ async function build(ctx: DashCtx, period: Period, now: Date, tz: string) {
     yesterday,
     current,
     previous,
-    cod: parseCod(results[1] as CodRaw[]),
+    cod,
+    /** Днес and Вчера over every currency in EUR (latest ECB rates, BGN fixed), with the currencies without a rate. */
+    codEur: eurTotals(cod, ["today", "yesterday"] as const, rates),
     chart: parseChart(results[2] as ChartRaw[], days),
     recent,
   };

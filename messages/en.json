@@ -2830,7 +2830,15 @@
       "unexpected": "COD on a non-COD order"
     },
     "mismatchHint": "Mismatches become tasks in Alerts and tasks.",
-    "empty": "No COD shipments for these filters."
+    "empty": "No COD shipments for these filters.",
+    "eur": {
+      "total": "Total in EUR",
+      "rateHint": "≈ at the ECB rate of {date}",
+      "bgnFixed": "BGN at the fixed rate 1.95583",
+      "noRate": "without {currency} — no rate",
+      "noCurrency": "no currency",
+      "noCurrencyExcluded": "no currency — not included"
+    }
   },
   "manual": {
     "title": "Manual shipments and labels",

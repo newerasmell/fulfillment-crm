@@ -3,6 +3,7 @@ import type { Actor } from "@/server/accounts";
 import { ForbiddenError } from "@/server/auth/rbac";
 import { accountDb, systemDb } from "@/server/db/client";
 import { updateReturnsCodSettings } from "@/server/returns/settings";
+import { upsertFxRates } from "@/server/fx/ecb";
 import { exportCodCsv, listCod, sweepCodMismatches } from "./board";
 import { collectableCod } from "@/lib/cod-rounding";
 import { bucketOf, classifyCod, totalsBy, type CodShipmentIn } from "./classify";
@@ -464,5 +465,53 @@ describe("COD board + sweep", () => {
       data: { lastError: null },
     });
     expect(await sweepCodMismatches(a, NOW)).toEqual({ raised: 1, resolved: 0 });
+  });
+
+  it("EUR total over every currency with the latest ECB rates; BGN fixed; a currency without a rate is named", async () => {
+    // Synthetic rates (FxRate is global: this test owns the table while it runs).
+    await systemDb().fxRate.deleteMany({});
+    await upsertFxRates([
+      { date: "2026-11-01", rates: [{ currency: "HUF", rate: "500" }] },
+      { date: "2026-11-02", rates: [{ currency: "HUF", rate: "400" }] },
+    ]);
+    const s = await setup();
+    await s.ship(s.fhb.id, s.coA.id, { cod: 25.5, currency: "EUR", delivered: 3 });
+    await s.ship(s.fhb.id, s.coA.id, { cod: 12500, currency: "HUF", delivered: 4 });
+    await s.ship(s.eu.id, s.coB.id, { cod: 19.56, currency: "BGN", delivered: 5 });
+    await s.ship(s.eu.id, s.coB.id, { cod: 80, currency: "PLN", delivered: 6 });
+    await s.ship(s.eu.id, s.coB.id, { cod: 40, currency: "EUR", delivered: null });
+
+    const all = await listCod(s.owner, { tab: "all" }, NOW);
+    // 25.50 + 40 EUR + 12500 HUF / 400 + 19.56 BGN / 1.95583; PLN has no rate and is left out (and named).
+    expect(all.eurTotal).toEqual({
+      sums: { expected: 106.75, received: 0, paid: 0, outstanding: 66.75 },
+      count: 5,
+      convertedCount: 4,
+      missing: ["PLN"],
+      noCurrency: false,
+      rateDate: "2026-11-02",
+      converted: true,
+      included: true,
+    });
+    const byCo = Object.fromEntries(all.byCompany.map((c) => [c.company, c.eur]));
+    expect(byCo["Фирма А"]).toMatchObject({ sums: { expected: 56.75, outstanding: 56.75 }, missing: [] });
+    expect(byCo["Фирма Б"]).toMatchObject({ sums: { expected: 50, outstanding: 10 }, missing: ["PLN"] });
+
+    const csv = await exportCodCsv(s.owner, { tab: "all" }, NOW);
+    const col = csv[0]!.indexOf("expected_cod_eur");
+    // Appended after the existing columns, then the ECB reference date of the rate used (empty for EUR / BGN).
+    expect(csv[0]!.slice(-2)).toEqual(["expected_cod_eur", "fx_rate_date"]);
+    const huf = csv.find((r) => r[col] === "31.25")!;
+    expect(huf[col + 1]).toBe("2026-11-02");
+    expect(csv.find((r) => r[col] === "25.50")![col + 1]).toBe("");
+    expect(
+      csv
+        .slice(1)
+        .map((r) => r[col])
+        .sort(),
+    ).toEqual(["", "10.00", "25.50", "31.25", "40.00"]);
+
+    // Another group sees none of these shipments in its totals.
+    expect((await listCod((await setup()).owner, { tab: "all" }, NOW)).eurTotal.count).toBe(0);
   });
 });

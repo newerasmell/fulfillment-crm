@@ -581,3 +581,22 @@ version that only fills an AiSuggestion. No key in the build environment; tests 
   reviewer (manual requests included) and every paid embedding call. 5 failed calls in a row within an hour pause that
   kind for an hour. Each event raises one alert per 24 h.
 
+## 9. ECB euro reference rates (EUR totals on Наложен платеж)
+
+- Source: `https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml` (and once, while no rate is stored,
+  `eurofxref-hist-90d.xml`). Public, **read-only GET, no key, no account** — not a vendor and no outbox. Units of
+  currency per 1 EUR, one `<Cube time>` per reference date (working days only, published about 16:00 CET).
+- Worker queue `fx.ecbRates` (src/server/fx): 16:31 and 18:31 Europe/Berlin (pg-boss cron with a time zone), plus one
+  run at worker start while the table is empty. Parsed without an XML library, Zod-validated, upserted into the global
+  `FxRate` table on (date, currency) — idempotent, an ECB correction updates the row, unknown currencies are stored.
+  A failure logs a warning and keeps the stored rates; the UI never sees an error. Downloads are capped at 2 MB
+  (checked while reading) with a 20 s timeout; a malformed rate entry is dropped and logged, a day without any valid
+  rate fails the file. Health: failures counted in ApiWatchSource `ECB_FX` (only a short reason code is stored:
+  timeout, HTTP <n>, network, too_large, unexpected_shape; the full message goes to the log only). The WARNING alert
+  `fx.ecb_stale` goes to **every group (account)**, since the rates are global: raised when the newest rate is over 3
+  working days old or after 4 failed runs in a row, at most one new alert per 24 h per group; while one is open it is
+  updated in place when the reason changes.
+- Conversion (src/server/fx/convert.ts `toEur` / `eurTotals`): EUR as is; BGN at the fixed 1.95583 (euro since
+  2026-01-01); otherwise the latest rate on or before the date (the totals use the latest). No rate → the currency is
+  named as missing, never guessed. Recorded fixtures in src/server/fx/__fixtures__ (public data); tests never call the ECB.
+

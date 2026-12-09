@@ -106,3 +106,4 @@ Every task: tests written, `pnpm typecheck && pnpm lint && pnpm test` green, aud
       последните 7 / 30 дни, този / предния месец via ?period=) with „увеличение / намаление: ±N% (±M)“; „Товарителници
       по дни“ for 30 days as an accessible inline SVG (no library; per-warehouse lines + total under „Всички“, table
       view); „Последни поръчки“ by placedAt. Unit, DB and e2e tests (src/server/dashboard, tests/e2e/home.spec.ts).
+- [x] P10-07 Наложен платеж: total in EUR over every currency (ECB daily reference rates fetched by the worker, BGN fixed 1.95583, missing rates named), per company, in the CSV and on Начало's COD table (owner request 2026-12-09).

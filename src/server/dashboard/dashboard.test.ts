@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SCOPE_TYPES } from "@/components/shell/scope";
 import { systemDb } from "@/server/db/client";
+import { upsertFxRates } from "@/server/fx/ecb";
+import { loadLatestFxRates } from "@/server/fx/rates";
+
+// Pass-through spy, so one test can make the ECB rate load fail; every other test reads the real table.
+vi.mock("@/server/fx/rates", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/server/fx/rates")>();
+  return { ...real, loadLatestFxRates: vi.fn(real.loadLatestFxRates) };
+});
 import {
   codByCurrency,
   homeDashboard,
@@ -319,6 +327,87 @@ describe("dashboard on the database", () => {
     expect(
       await codByCurrency({ ...s.ctx, connectionTypes: SCOPE_TYPES.eu }, day.today, day.yesterday),
     ).toEqual([{ currency: "HUF", today: 5000, yesterday: 0 }]);
+  });
+
+  it("COD „Общо в EUR“: Днес and Вчера over every currency with the latest ECB rate; BGN fixed; no rate is named", async () => {
+    // Synthetic rates (FxRate is global: this test owns the table while it runs).
+    await systemDb().fxRate.deleteMany({});
+    await upsertFxRates([
+      { date: "2026-12-07", rates: [{ currency: "HUF", rate: "500" }] },
+      { date: "2026-12-08", rates: [{ currency: "HUF", rate: "400" }] },
+    ]);
+    const s = await setup();
+    const shipCod = async (amount: number, currency: string, submitted: string) => {
+      const o = await s.order({ placed: new Date(submitted), cod: { amount, currency } });
+      await s.ship(o.id, s.fhb.id, { submitted: new Date(submitted) });
+    };
+    await shipCod(20.5, "EUR", "2026-12-09T07:00:00Z");
+    await shipCod(5000, "HUF", "2026-12-09T07:00:00Z");
+    await shipCod(100, "PLN", "2026-12-09T07:00:00Z");
+    await shipCod(10, "EUR", "2026-12-08T07:00:00Z");
+    await shipCod(19.56, "BGN", "2026-12-08T07:00:00Z");
+    const d = await homeDashboard(s.ctx, { period: "last7", now: NOW, timeZone: TZ });
+    // Today 20.50 + 5000 / 400 = 33.00 (PLN left out); yesterday 10 + 19.56 / 1.95583 = 20.00.
+    expect(d.codEur).toMatchObject({
+      sums: { today: 33, yesterday: 20 },
+      missing: ["PLN"],
+      noCurrency: false,
+      rateDate: "2026-12-08",
+      converted: true,
+    });
+    // EUR only: nothing to convert (the page hides the row).
+    const eurOnly = await setup();
+    const o = await eurOnly.order({ placed: NOW, cod: { amount: 12, currency: "EUR" } });
+    await eurOnly.ship(o.id, eurOnly.fhb.id, { submitted: new Date("2026-12-09T07:00:00Z") });
+    const e = await homeDashboard(eurOnly.ctx, { period: "last7", now: NOW, timeZone: TZ });
+    expect(e.codEur).toMatchObject({ sums: { today: 12, yesterday: 0 }, converted: false, missing: [] });
+    // Another account's shipments are not in it.
+    const other = await setup();
+    expect((await homeDashboard(other.ctx, { period: "last7", now: NOW, timeZone: TZ })).codEur.sums).toEqual(
+      {
+        today: 0,
+        yesterday: 0,
+      },
+    );
+  });
+
+  it("COD „Общо в EUR“: a failed rate load still renders; EUR and BGN stay summed, the rest is named; currencies upper-cased", async () => {
+    await systemDb().fxRate.deleteMany({});
+    await upsertFxRates([{ date: "2026-12-08", rates: [{ currency: "HUF", rate: "400" }] }]);
+    const s = await setup();
+    const shipCod = async (amount: number, currency: string) => {
+      const o = await s.order({ placed: new Date("2026-12-09T06:00:00Z"), cod: { amount, currency } });
+      await s.ship(o.id, s.fhb.id, { submitted: new Date("2026-12-09T07:00:00Z") });
+    };
+    await shipCod(10, "EUR");
+    await shipCod(5, "eur"); // same currency as EUR: one row
+    await shipCod(19.56, "BGN");
+    await shipCod(4000, "HUF");
+    const load = vi.mocked(loadLatestFxRates);
+    load.mockClear();
+    load.mockRejectedValueOnce(new Error("database unavailable"));
+    const d = await homeDashboard(s.ctx, { period: "last7", now: NOW, timeZone: TZ });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(d.cod.map((c) => c.currency)).toEqual(["BGN", "EUR", "HUF"]);
+    expect(d.cod.find((c) => c.currency === "EUR")?.today).toBe(15);
+    expect(d.codEur).toMatchObject({ sums: { today: 25, yesterday: 0 }, missing: ["HUF"], included: true });
+    // Next load works again: HUF is converted with the stored rate.
+    expect((await homeDashboard(s.ctx, { period: "last7", now: NOW, timeZone: TZ })).codEur).toMatchObject({
+      sums: { today: 35 },
+      missing: [],
+    });
+
+    // EUR / BGN only: no rate is needed, so none is loaded.
+    const plain = await setup();
+    const o = await plain.order({
+      placed: new Date("2026-12-09T06:00:00Z"),
+      cod: { amount: 19.56, currency: "BGN" },
+    });
+    await plain.ship(o.id, plain.fhb.id, { submitted: new Date("2026-12-09T07:00:00Z") });
+    load.mockClear();
+    const p = await homeDashboard(plain.ctx, { period: "last7", now: NOW, timeZone: TZ });
+    expect(load).not.toHaveBeenCalled();
+    expect(p.codEur.sums.today).toBe(10);
   });
 
   it("chart: shipments per Sofia day and warehouse type; period comparison; recent orders by placedAt", async () => {
