@@ -7,6 +7,8 @@ import { ghostButtonCls, inputCls, tdCls, thCls } from "@/components/ui/form";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
 import { COD_TABS, listCod, type CodTab } from "@/server/cod/board";
 import { COD_BUCKETS, type CodBucket } from "@/server/cod/classify";
+import { isCurrencyCode, type EurTotals } from "@/server/fx/convert";
+import { eurHintParts, eurNothingConverted, needsEurTotal, type EurHintPart } from "@/server/fx/display";
 
 type Search = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
@@ -47,6 +49,31 @@ export default async function CodPage({ searchParams }: { searchParams: Promise<
     currency.length === 3
       ? format.number(n, { style: "currency", currency, maximumFractionDigits: 2 })
       : format.number(n, { maximumFractionDigits: 2 });
+  // EUR totals (owner request 2026-12-09): latest ECB reference rates, BGN fixed, currencies without a rate named.
+  const ecbDate = (d: string) =>
+    format.dateTime(new Date(`${d}T00:00:00Z`), { dateStyle: "medium", timeZone: "UTC" });
+  // Which parts the hint has and when the row shows: src/server/fx/display.ts (shared with Начало).
+  const hintText = (parts: EurHintPart[]) =>
+    parts
+      .map((p) =>
+        p.key === "rateHint"
+          ? t("eur.rateHint", { date: ecbDate(p.params.date) })
+          : p.key === "noRate"
+            ? t("eur.noRate", p.params)
+            : t(`eur.${p.key}`),
+      )
+      .join(" · ");
+  const eurHint = (e: EurTotals<string>, currencies: readonly string[]) =>
+    hintText(eurHintParts(e, currencies));
+  // Only currencies without a rate: "—" instead of a misleading 0,00 €.
+  const eurMoney = (e: EurTotals<string>, n: number) => (eurNothingConverted(e) ? "—" : money(n, "EUR"));
+  const currencyLabel = (c: string) => (isCurrencyCode(c) ? c : t("eur.noCurrency"));
+  // Shipments in the EUR total: "4 / 5" when some are left out (no rate, no currency).
+  const eurCount = (e: EurTotals<string>) =>
+    e.convertedCount < e.count ? `${e.convertedCount} / ${e.count}` : String(e.count);
+  const currencies = data.byCurrency.map((c) => c.currency);
+  const showEurTotal = needsEurTotal(currencies);
+  const totalHint = eurHint(data.eurTotal, currencies);
   const chip = (key: string, label: string, n: number, active: boolean, to: string, testid: string) => (
     <Link
       key={key}
@@ -119,7 +146,9 @@ export default async function CodPage({ searchParams }: { searchParams: Promise<
         </button>
       </form>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      {/* Side by side only where each half fits the 6-column currency table; narrower screens stack the cards full
+          width (both tables fit from 1280 px), phones scroll inside the card. */}
+      <div className="grid gap-4 min-[1800px]:grid-cols-2">
         <Card>
           <h2 className="mt-0 mb-3 text-lg font-semibold">{t("totals")}</h2>
           {data.byCurrency.length === 0 ? (
@@ -140,7 +169,9 @@ export default async function CodPage({ searchParams }: { searchParams: Promise<
                 <tbody>
                   {data.byCurrency.map((c) => (
                     <tr key={c.currency} data-testid={`cod-total-${c.currency}`}>
-                      <td className={`${tdCls} font-mono`}>{c.currency}</td>
+                      <td className={`${tdCls} ${isCurrencyCode(c.currency) ? "font-mono" : "text-muted"}`}>
+                        {currencyLabel(c.currency)}
+                      </td>
                       <td className={`${tdCls} font-mono`}>{money(c.expected, c.currency)}</td>
                       <td className={`${tdCls} font-mono`}>{money(c.received, c.currency)}</td>
                       <td className={`${tdCls} font-mono`}>{money(c.paid, c.currency)}</td>
@@ -151,7 +182,37 @@ export default async function CodPage({ searchParams }: { searchParams: Promise<
                     </tr>
                   ))}
                 </tbody>
+                {showEurTotal && (
+                  <tfoot>
+                    <tr data-testid="cod-total-eur" className="font-semibold">
+                      <td className={`${tdCls} whitespace-nowrap`}>{t("eur.total")}</td>
+                      <td className={`${tdCls} font-mono`}>
+                        {eurMoney(data.eurTotal, data.eurTotal.sums.expected)}
+                      </td>
+                      <td className={`${tdCls} font-mono`}>
+                        {eurMoney(data.eurTotal, data.eurTotal.sums.received)}
+                      </td>
+                      <td className={`${tdCls} font-mono`}>
+                        {eurMoney(data.eurTotal, data.eurTotal.sums.paid)}
+                      </td>
+                      <td className={`${tdCls} font-mono`}>
+                        {eurMoney(data.eurTotal, data.eurTotal.sums.outstanding)}
+                      </td>
+                      <td
+                        className={`${tdCls} whitespace-nowrap font-mono`}
+                        data-testid="cod-total-eur-count"
+                      >
+                        {eurCount(data.eurTotal)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
+              {showEurTotal && totalHint && (
+                <p className="mt-2 mb-0 text-xs text-muted" data-testid="cod-total-eur-hint">
+                  {totalHint}
+                </p>
+              )}
             </div>
           )}
         </Card>
@@ -171,8 +232,8 @@ export default async function CodPage({ searchParams }: { searchParams: Promise<
                   </tr>
                 </thead>
                 <tbody>
-                  {data.byCompany.flatMap((c) =>
-                    c.totals.map((x) => (
+                  {data.byCompany.flatMap((c) => [
+                    ...c.totals.map((x) => (
                       <tr
                         key={`${c.companyId}:${x.currency}`}
                         data-testid={`cod-company-${c.company}-${x.currency}`}
@@ -183,7 +244,33 @@ export default async function CodPage({ searchParams }: { searchParams: Promise<
                         <td className={`${tdCls} font-mono`}>{money(x.paid, x.currency)}</td>
                       </tr>
                     )),
-                  )}
+                    // One EUR line per company, only when it has more than EUR alone (else it repeats the row).
+                    ...(needsEurTotal(c.totals.map((x) => x.currency))
+                      ? [
+                          <tr
+                            key={`${c.companyId}:eur`}
+                            data-testid={`cod-company-${c.company}-eur`}
+                            className="font-semibold"
+                          >
+                            <td className={tdCls}>
+                              <span className="text-muted">{c.company} · </span>
+                              {t("eur.total")}
+                              {(c.eur.missing.length > 0 || c.eur.noCurrency) && (
+                                <div className="text-xs font-normal text-muted">
+                                  {/* The rate date and BGN note are in the hint under „Суми по валута“. */}
+                                  {hintText(eurHintParts(c.eur, []).filter((p) => p.key !== "rateHint"))}
+                                </div>
+                              )}
+                            </td>
+                            <td className={`${tdCls} font-mono`}>{eurMoney(c.eur, c.eur.sums.expected)}</td>
+                            <td className={`${tdCls} font-mono`}>
+                              {eurMoney(c.eur, c.eur.sums.outstanding)}
+                            </td>
+                            <td className={`${tdCls} font-mono`}>{eurMoney(c.eur, c.eur.sums.paid)}</td>
+                          </tr>,
+                        ]
+                      : []),
+                  ])}
                 </tbody>
               </table>
             </div>

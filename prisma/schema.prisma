@@ -23,7 +23,7 @@
 //            │          │                └─< FulfillmentLine >── OrderLine
 //            │          └─< Review
 //            ├─< Alert, AuditLog, WebhookEvent, AiPolicy
-//   ApiSpecVersion (global, not per account)
+//   ApiSpecVersion, FxRate (global, not per account)
 
 generator client {
   provider = "prisma-client"
@@ -3184,4 +3184,23 @@ model ApiKey {
 
   @@unique([accountId, id])
   @@index([accountId])
+}
+
+// ───────────────────────── FX: ECB reference rates (owner request 2026-12-09) ─────────────────────────
+
+/// ECB euro foreign exchange reference rates (https://www.ecb.europa.eu/stats/eurofxref/), one row per reference date
+/// and currency. Global like ApiSpecVersion: public reference data, the same for every account, no accountId and no
+/// RLS. Written by the worker (src/server/fx/ecb.ts), read with systemDb() (src/server/fx/rates.ts).
+model FxRate {
+  id        String   @id @default(cuid())
+  /// ECB reference date (the `time` of the daily Cube).
+  date      DateTime @db.Date
+  /// ISO 4217 code as the ECB publishes it; unknown codes are stored as they come.
+  currency  String
+  /// Units of `currency` per 1 EUR.
+  perEur    Decimal  @db.Decimal(18, 6)
+  fetchedAt DateTime @default(now())
+
+  @@unique([date, currency])
+  @@index([currency, date])
 }

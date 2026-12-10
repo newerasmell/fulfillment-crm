@@ -9,6 +9,7 @@ import { Card, PageHeader } from "@/components/ui/PageHeader";
 import { alertCounts } from "@/server/alerts";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
 import { homeDashboard, type WindowStats } from "@/server/dashboard/dashboard";
+import { eurHintParts, eurNothingConverted, needsEurTotal } from "@/server/fx/display";
 import { change, formatChange, parsePeriod, PERIODS, signed } from "@/server/dashboard/periods";
 import { dashboardSummary } from "@/server/orders";
 import { countReturnsToProcess } from "@/server/returns";
@@ -101,6 +102,23 @@ export default async function HomePage({
       return `${format.number(amount)} ${currency}`;
     }
   };
+
+  // EUR total of the COD table (latest ECB rates; BGN fixed), only when a currency other than EUR is shown.
+  // Same rules as Наложен платеж (src/server/fx/display.ts).
+  const codCurrencies = dash.cod.map((c) => c.currency);
+  const showCodEur = needsEurTotal(codCurrencies);
+  const codEurHint = eurHintParts(dash.codEur, codCurrencies)
+    .map((p) =>
+      p.key === "rateHint"
+        ? t("cod.eur.rateHint", {
+            date: format.dateTime(asDate(p.params.date), { dateStyle: "medium", timeZone: "UTC" }),
+          })
+        : p.key === "noRate"
+          ? t("cod.eur.noRate", p.params)
+          : t(`cod.eur.${p.key}`),
+    )
+    .join(" · ");
+  const codEurMoney = (n: number) => (eurNothingConverted(dash.codEur) ? "—" : money(n, "EUR"));
 
   const ofThem = [
     dash.today.awaitingTag ? t("pages.home.awaitingTag", { count: dash.today.awaitingTag }) : null,
@@ -198,7 +216,27 @@ export default async function HomePage({
                     </tr>
                   ))}
                 </tbody>
+                {showCodEur && (
+                  <tfoot>
+                    <tr data-testid="today-cod-eur" className="font-semibold">
+                      <th scope="row" className={`${tdCls} whitespace-nowrap text-left`}>
+                        {t("cod.eur.total")}
+                      </th>
+                      <td className={`${tdCls} text-right font-mono`}>
+                        {codEurMoney(dash.codEur.sums.today)}
+                      </td>
+                      <td className={`${tdCls} text-right font-mono`}>
+                        {codEurMoney(dash.codEur.sums.yesterday)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
+              {showCodEur && codEurHint && (
+                <p className="mt-1.5 mb-0 text-xs text-muted" data-testid="today-cod-eur-hint">
+                  {codEurHint}
+                </p>
+              )}
             </div>
           )}
           <p className="m-0 text-xs text-muted">{t("pages.home.cod.hint")}</p>

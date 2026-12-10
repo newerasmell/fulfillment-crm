@@ -20,6 +20,8 @@ async function main() {
     boss,
     // FHB Joy labels and euShipments AWBs are added on top (src/server/labels/transport.ts).
     resolveTransport: withLabelTransports((c) => resolveFhbTransport(c) ?? resolveEuShipmentsTransport(c)),
+    // ECB reference rates: load them right away on a database that has none yet (else the next 16:31 Berlin run).
+    fx: { firstLoad: true },
   });
   logger.info("worker started");
 
