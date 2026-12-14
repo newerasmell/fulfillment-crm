@@ -114,6 +114,11 @@ export const QUEUES = {
     name: "eushipments.pollOrders",
     options: { ...retry, policy: "stately", expireInSeconds: 1800 },
   },
+  /** orders-history for ONE shipment, right after "Номерът в склада е сменен" (data: EuShipmentJob). */
+  eushipmentsPollOrder: {
+    name: "eushipments.pollOrder",
+    options: { ...retry, retryLimit: 2, policy: "stately", expireInSeconds: 300 },
+  },
   eushipmentsPollBookings: {
     name: "eushipments.pollBookings",
     options: { ...retry, policy: "stately", expireInSeconds: 900 },

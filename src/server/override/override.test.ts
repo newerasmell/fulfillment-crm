@@ -10,6 +10,7 @@ import { withAccountTransaction } from "@/server/db/client";
 import { checkOrder } from "@/server/checks";
 import { euTestGroup, euTestOrder } from "@/server/eushipments/test-fixtures";
 import { applyOrderHistory } from "@/server/eushipments/statuses";
+import { setVendorReference } from "@/server/eushipments/vendor-reference";
 import { fulfillOrder } from "@/server/fulfill";
 import { processOutbound } from "@/server/outbox/outbox";
 import type { OutboundTransport, TransportResolver } from "@/server/outbox/transport";
@@ -532,6 +533,21 @@ describe("manual warehouse choice and reroute (P4-09)", () => {
       expect(await processOutbound(req.requestId, vendors(eu))).toBe("SENT");
       expect(eu.calls).toEqual(["/orders/745001"]);
       expect(await processReroute(g.accountId, req.rerouteId, vendors(eu))).toBe("DONE");
+    });
+
+    it("„Номерът в склада е сменен“: the reroute deletes the old shipment by its warehouse reference", async () => {
+      const { order, fulfillment } = await sentAtA();
+      const ref = `WH-RR-${fulfillment.id.slice(-8)}`;
+      await setVendorReference(g.owner, fulfillment.id, ref);
+      const req = await reroute(order.id, admin);
+      const r = await g.db.outboundRequest.findUniqueOrThrow({ where: { id: req.requestId } });
+      // The key stays ours; only the reference the warehouse knows it by changes.
+      expect(r.idempotencyKey).toBe(`delete:${fulfillment.externalId}`);
+      expect((r.payload as { ctx: { referenceNumber: string } }).ctx.referenceNumber).toBe(ref);
+      // While that cancel is on its way the reference cannot change again.
+      await expect(setVendorReference(g.owner, fulfillment.id, `${ref}-X`)).rejects.toMatchObject({
+        code: "cancel_in_flight",
+      });
     });
 
     it("races: two reroute requests → one; two confirmations → one switch", async () => {

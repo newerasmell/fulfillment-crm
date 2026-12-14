@@ -107,3 +107,4 @@ Every task: tests written, `pnpm typecheck && pnpm lint && pnpm test` green, aud
       по дни“ for 30 days as an accessible inline SVG (no library; per-warehouse lines + total under „Всички“, table
       view); „Последни поръчки“ by placedAt. Unit, DB and e2e tests (src/server/dashboard, tests/e2e/home.spec.ts).
 - [x] P10-07 Наложен платеж: total in EUR over every currency (ECB daily reference rates fetched by the worker, BGN fixed 1.95583, missing rates named), per company, in the CSV and on Начало's COD table (owner request 2026-12-09).
+- [x] P10-08 „Номерът в склада е сменен“ (owner approval 2026-12-14): an OWNER / ADMIN records the reference euShipments uses now after a rename in its cabinet (Fulfillment.vendorReference); polling, COD, delete and their tasks use it; nothing is resent.

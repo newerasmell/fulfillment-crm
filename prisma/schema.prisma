@@ -904,6 +904,9 @@ model Fulfillment {
   variableSymbol  String?
   vendorUid       String?
   vendorOrderId   String?
+  /// euShipments only: the reference the warehouse uses now when someone renamed the order in its cabinet.
+  /// Effective reference for every lookup BY reference = vendorReference ?? externalId. externalId never changes.
+  vendorReference String?
   carrier         String?
   deliveryPoint   Json?
   status          CrmOrderStatus
@@ -935,6 +938,8 @@ model Fulfillment {
   @@unique([accountId, id])
   @@unique([connectionId, externalId])
   @@unique([connectionId, variableSymbol])
+  /// Two shipments of one connection never track the same warehouse reference (NULLs allowed many times).
+  @@unique([connectionId, vendorReference])
   @@index([accountId, status])
   // Товарителници board (wave 4): newest-first paging / keyset export, COD carrier lookup, header search.
   @@index([accountId, createdAt(sort: Desc), id(sort: Desc)])

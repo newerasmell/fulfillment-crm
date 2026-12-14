@@ -12,6 +12,7 @@ import { scrubText } from "@/lib/scrub";
 import { DomainError } from "@/server/accounts";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
 import { euReadClientFor } from "./connection";
+import { effectiveReference, referenceLabel, RELEASED_REFERENCE_STATUSES } from "./reference";
 import {
   advanceOrderStatus,
   applyOrderHistory,
@@ -661,146 +662,269 @@ const NOT_FOUND_TASK_AFTER_MS = 30 * 60_000;
  * errors are recorded on its tracking row. One failing batch does not stop the others.
  */
 export async function pollEuOrders(accountId: string, connectionId: string, deps: ReadDeps = {}) {
-  return tracked(accountId, connectionId, "orders", async () => {
-    const { client } = await euReadClientFor(accountId, connectionId, deps.clientOptions);
-    const db = accountDb(accountId);
-    const now = deps.now ?? new Date();
-    const stopped = new Set(
-      (
-        await db.eushipmentsTracking.findMany({
-          where: { connectionId, stopPolling: true },
-          select: { fulfillmentId: true },
-        })
-      ).map((t) => t.fulfillmentId),
-    );
-    const open = (
-      await db.fulfillment.findMany({
-        where: {
-          connectionId,
-          OR: [
-            { status: { in: POLLED_STATUSES } },
-            // Given up as "not found" (older code): still asked for two weeks, and made active again when found.
-            {
-              status: "CANCELLED",
-              rawStatus: GONE_NOT_FOUND,
-              updatedAt: { gte: new Date(now.getTime() - 14 * 86_400_000) },
-            },
-          ],
-        },
-        select: { id: true, externalId: true, status: true },
-        orderBy: { updatedAt: "asc" },
-        take: MAX_POLL_PER_RUN + stopped.size,
-      })
-    )
-      .filter((f) => !stopped.has(f.id))
-      .slice(0, MAX_POLL_PER_RUN);
+  return tracked(accountId, connectionId, "orders", () => pollOrdersOf(accountId, connectionId, deps));
+}
 
-    await retitleGoneTasks(accountId);
-    const track = (
-      fulfillmentId: string,
-      referenceNumber: string,
-      data: Prisma.EushipmentsTrackingUpdateInput,
-    ) =>
-      db.eushipmentsTracking.upsert({
+/**
+ * The same orders-history poll for ONE shipment (after "Номерът в склада е сменен"), so the answer to the new
+ * reference shows within seconds. Not recorded as the connection's "orders" sync (it did not poll the others).
+ */
+export async function pollEuOrder(
+  accountId: string,
+  connectionId: string,
+  fulfillmentId: string,
+  deps: ReadDeps = {},
+) {
+  const own = await accountDb(accountId).fulfillmentConnection.findUnique({
+    where: { id: connectionId },
+    select: { type: true },
+  });
+  if (!own || own.type !== "EUSHIPMENTS") throw new DomainError("not_found");
+  return pollOrdersOf(accountId, connectionId, deps, fulfillmentId);
+}
+
+async function pollOrdersOf(accountId: string, connectionId: string, deps: ReadDeps, onlyId?: string) {
+  const { client } = await euReadClientFor(accountId, connectionId, deps.clientOptions);
+  const db = accountDb(accountId);
+  const now = deps.now ?? new Date();
+  const stopped = new Set(
+    (
+      await db.eushipmentsTracking.findMany({
+        where: { connectionId, stopPolling: true, ...(onlyId ? { fulfillmentId: onlyId } : {}) },
+        select: { fulfillmentId: true },
+      })
+    ).map((t) => t.fulfillmentId),
+  );
+  const open = (
+    await db.fulfillment.findMany({
+      where: {
+        connectionId,
+        ...(onlyId ? { id: onlyId } : {}),
+        OR: [
+          { status: { in: POLLED_STATUSES } },
+          // Given up as "not found" (older code): still asked for two weeks, and made active again when found.
+          {
+            status: "CANCELLED",
+            rawStatus: GONE_NOT_FOUND,
+            updatedAt: { gte: new Date(now.getTime() - 14 * 86_400_000) },
+          },
+        ],
+      },
+      select: { id: true, externalId: true, vendorReference: true, status: true },
+      orderBy: { updatedAt: "asc" },
+      take: MAX_POLL_PER_RUN + stopped.size,
+    })
+  )
+    .filter((f) => !stopped.has(f.id))
+    .slice(0, MAX_POLL_PER_RUN)
+    // The reference euShipments knows it by (vendorReference when renamed in the cabinet, else externalId).
+    .map((f) => ({ ...f, ref: effectiveReference(f), label: referenceLabel(f) }));
+
+  if (!onlyId) await retitleGoneTasks(accountId);
+
+  // One reference, two shipments (our externalId of one = the warehouse reference recorded on another): the answer
+  // cannot be told apart, so neither is polled and a person fixes „Номер в склада“ (one CRITICAL task per reference).
+  const clashes = await referenceClashes(
+    accountId,
+    connectionId,
+    open.map((f) => f.ref),
+  );
+  for (const [ref, owners] of clashes) await openReferenceClashTask(accountId, ref, owners);
+  const polled = open.filter((f) => !clashes.has(f.ref));
+
+  /**
+   * Writes the tracking row only while the shipment is still known by the reference this poll asked for, under
+   * the shipment's lock (the one setVendorReference takes): false = it changed meanwhile, the answer is stale.
+   */
+  const track = (
+    fulfillmentId: string,
+    referenceNumber: string,
+    data: Prisma.EushipmentsTrackingUpdateInput,
+  ) =>
+    withAccountTransaction(accountId, async (tx, { lockKey }) => {
+      await lockKey(`eushipments:fulfillment:${fulfillmentId}`);
+      const cur = await tx.fulfillment.findUnique({
+        where: { id: fulfillmentId },
+        select: { externalId: true, vendorReference: true },
+      });
+      if (!cur || effectiveReference(cur) !== referenceNumber) return false;
+      await tx.eushipmentsTracking.upsert({
         where: { fulfillmentId },
         create: { accountId, connectionId, fulfillmentId, referenceNumber, ...(data as object) },
-        update: data,
+        update: { ...data, referenceNumber },
       });
+      return true;
+    });
 
-    let updated = 0;
-    let notFound = 0;
-    let errors = 0;
-    let failedBatches = 0;
-    let lastError: unknown = null;
-    for (let i = 0; i < open.length; i += ORDERS_HISTORY_BATCH) {
-      const batch = open.slice(i, i + ORDERS_HISTORY_BATCH);
-      let items;
-      try {
-        items = await client.ordersHistory(batch.map((f) => f.externalId));
-      } catch (err) {
-        if (err instanceof EuShipmentsError && err.code === "auth_failed") throw err;
-        failedBatches++;
-        lastError = err;
-        logger.warn(
-          { connectionId, err: scrubText(String((err as Error).message)) },
-          "orders-history batch failed",
-        );
-        continue;
-      }
-      for (const f of batch) {
-        const lookup = classifyHistoryItem(historyItemFor(items, f.externalId));
-        if (lookup.kind === "found") {
-          try {
-            // Listed again (and not as deleted): an earlier "not found" cancel is undone first.
-            // A person already acted on it (order restarted, re-routed…) or it is deleted there: left alone.
-            if (f.status === "CANCELLED") {
-              const back = isDeleted(lookup.item) ? null : await reinstateGoneShipment(accountId, f.id);
-              if (!back?.ok) {
-                // Deleted there: it really is gone. Live but taken over by a person: a task (it may ship twice).
-                // Listed as Deleted: the vendor proves it gone — its "check the cabinet" tasks close.
-                if (!back) await resolveGoneTasks(accountId, f.id, "listed as Deleted at euShipments");
-                if (back && back.why !== "not_gone") {
-                  const vendorStatus = (lookup.item.statusesHistory ?? []).at(-1)?.STATUS ?? "?";
-                  await openGoneLiveTask(accountId, f.id, f.externalId, vendorStatus.slice(0, 80), back.why);
-                }
-                await track(f.id, f.externalId, { polledAt: now, stopPolling: true, lastError: null });
-                continue;
+  let updated = 0;
+  let notFound = 0;
+  let errors = 0;
+  let failedBatches = 0;
+  let lastError: unknown = null;
+  for (let i = 0; i < polled.length; i += ORDERS_HISTORY_BATCH) {
+    const batch = polled.slice(i, i + ORDERS_HISTORY_BATCH);
+    let items;
+    try {
+      items = await client.ordersHistory(batch.map((f) => f.ref));
+    } catch (err) {
+      if (err instanceof EuShipmentsError && err.code === "auth_failed") throw err;
+      failedBatches++;
+      lastError = err;
+      logger.warn(
+        { connectionId, err: scrubText(String((err as Error).message)) },
+        "orders-history batch failed",
+      );
+      continue;
+    }
+    for (const f of batch) {
+      const lookup = classifyHistoryItem(historyItemFor(items, f.ref));
+      if (lookup.kind === "found") {
+        try {
+          // Listed again (and not as deleted): an earlier "not found" cancel is undone first.
+          // A person already acted on it (order restarted, re-routed…) or it is deleted there: left alone.
+          if (f.status === "CANCELLED") {
+            const back = isDeleted(lookup.item) ? null : await reinstateGoneShipment(accountId, f.id);
+            if (!back?.ok) {
+              // Deleted there: it really is gone. Live but taken over by a person: a task (it may ship twice).
+              // Listed as Deleted: the vendor proves it gone — its "check the cabinet" tasks close.
+              if (!back) await resolveGoneTasks(accountId, f.id, "listed as Deleted at euShipments");
+              if (back && back.why !== "not_gone") {
+                const vendorStatus = (lookup.item.statusesHistory ?? []).at(-1)?.STATUS ?? "?";
+                await openGoneLiveTask(accountId, f.id, f.label, vendorStatus.slice(0, 80), back.why);
               }
+              await track(f.id, f.ref, { polledAt: now, stopPolling: true, lastError: null });
+              continue;
             }
-            const r = await applyOrderHistory(accountId, f.id, lookup.item, now);
-            await resolveNotFoundAlert(accountId, f.id);
-            await track(f.id, f.externalId, { polledAt: now, stopPolling: r.stopPolling, lastError: null });
-            updated++;
-          } catch (err) {
-            errors++;
-            await track(f.id, f.externalId, {
+          }
+          // Applied only while the shipment is still known by f.ref (checked under its lock).
+          const r = await applyOrderHistory(accountId, f.id, lookup.item, now, { expectRef: f.ref });
+          if (r.stale) continue;
+          await resolveNotFoundAlert(accountId, f.id);
+          await track(f.id, f.ref, { polledAt: now, stopPolling: r.stopPolling, lastError: null });
+          updated++;
+        } catch (err) {
+          errors++;
+          if (!onlyId)
+            await track(f.id, f.ref, {
               polledAt: now,
               lastError: scrubText(String((err as Error).message), 300),
             });
-          }
-        } else if (lookup.kind === "not_found") {
-          notFound++;
-          if (f.status === "CANCELLED") {
-            // Given up earlier: no new task each poll (its old task is retitled above).
-            await track(f.id, f.externalId, { polledAt: now, lastError: NOT_FOUND_TEXT });
-            continue;
-          }
-          // A delete the CRM sent (answer lost) and "not found" twice in a row: that is the delete's confirmation.
-          const prior = await db.eushipmentsTracking.findUnique({
-            where: { fulfillmentId: f.id },
-            select: { lastError: true, polledAt: true },
-          });
-          if (
-            prior?.lastError === NOT_FOUND_TEXT &&
-            prior.polledAt &&
-            (await confirmDeleteByNotFound(accountId, f.id, prior.polledAt))
-          ) {
-            await track(f.id, f.externalId, { polledAt: now, lastError: NOT_FOUND_TEXT });
-            continue;
-          }
-          // Never cancelled on "not found" alone (owner report 2026-11-12: an order was in the cabinet in "Information
-          // received" while orders-history kept answering "not found"; cancelling it invited a duplicate resend).
-          // A person checks the cabinet; a shipment deleted there comes back as a Deleted item and is handled then.
-          await track(f.id, f.externalId, { polledAt: now, lastError: NOT_FOUND_TEXT });
-          // A new order is often not listed at first: a task only on the second "not found", 30+ min after it went out.
-          const sent = await db.fulfillment.findUniqueOrThrow({
-            where: { id: f.id },
-            select: { submittedAt: true, createdAt: true },
-          });
-          if (
-            prior?.lastError === NOT_FOUND_TEXT &&
-            now.getTime() - (sent.submittedAt ?? sent.createdAt).getTime() >= NOT_FOUND_TASK_AFTER_MS
-          )
-            await openNotFoundAlert(accountId, f.id, f.externalId);
-        } else {
-          errors++;
-          await track(f.id, f.externalId, { polledAt: now, lastError: lookup.error.slice(0, 300) });
         }
+      } else if (lookup.kind === "not_found") {
+        notFound++;
+        // The one-shipment refresh only applies found answers: it may run right next to the connection-wide poll,
+        // so it never counts towards the "not found" streak, a delete confirmation or the "not found" task.
+        if (onlyId) continue;
+        if (f.status === "CANCELLED") {
+          // Given up earlier: no new task each poll (its old task is retitled above).
+          await track(f.id, f.ref, { polledAt: now, lastError: NOT_FOUND_TEXT });
+          continue;
+        }
+        // A delete the CRM sent (answer lost) and "not found" twice in a row: that is the delete's confirmation.
+        const prior = await db.eushipmentsTracking.findUnique({
+          where: { fulfillmentId: f.id },
+          select: { lastError: true, polledAt: true, referenceNumber: true },
+        });
+        // A streak counts only for the reference asked now (a changed reference starts again).
+        const streak = prior?.lastError === NOT_FOUND_TEXT && prior.referenceNumber === f.ref;
+        if (streak && prior.polledAt && (await confirmDeleteByNotFound(accountId, f.id, prior.polledAt))) {
+          await track(f.id, f.ref, { polledAt: now, lastError: NOT_FOUND_TEXT });
+          continue;
+        }
+        // Never cancelled on "not found" alone (owner report 2026-11-12: an order was in the cabinet in "Information
+        // received" while orders-history kept answering "not found"; cancelling it invited a duplicate resend).
+        // A person checks the cabinet; a shipment deleted there comes back as a Deleted item and is handled then.
+        if (!(await track(f.id, f.ref, { polledAt: now, lastError: NOT_FOUND_TEXT }))) continue;
+        // A new order is often not listed at first: a task only on the second "not found", 30+ min after it went out.
+        const sent = await db.fulfillment.findUniqueOrThrow({
+          where: { id: f.id },
+          select: { submittedAt: true, createdAt: true },
+        });
+        if (
+          streak &&
+          now.getTime() - (sent.submittedAt ?? sent.createdAt).getTime() >= NOT_FOUND_TASK_AFTER_MS
+        )
+          await openNotFoundAlert(accountId, f.id, f.label);
+      } else {
+        errors++;
+        if (!onlyId) await track(f.id, f.ref, { polledAt: now, lastError: lookup.error.slice(0, 300) });
       }
     }
-    const batches = Math.ceil(open.length / ORDERS_HISTORY_BATCH);
-    if (batches > 0 && failedBatches === batches) throw lastError;
-    return { shipments: open.length, batches, failedBatches, updated, notFound, errors };
+  }
+  const batches = Math.ceil(polled.length / ORDERS_HISTORY_BATCH);
+  if (batches > 0 && failedBatches === batches) throw lastError;
+  return {
+    shipments: open.length,
+    batches,
+    failedBatches,
+    updated,
+    notFound,
+    errors,
+    ...(clashes.size ? { referenceClashes: clashes.size } : {}),
+  };
+}
+
+const REFERENCE_CLASH_TASK = "eushipments_reference_clash";
+
+/**
+ * References (of this poll) that more than one shipment of the connection is known by at euShipments
+ * (effectiveReference). Every status but CANCELLED / SUBMIT_FAILED counts: the answer could belong to either.
+ */
+async function referenceClashes(accountId: string, connectionId: string, refs: string[]) {
+  const out = new Map<string, { id: string; externalId: string; vendorReference: string | null }[]>();
+  if (!refs.length) return out;
+  const wanted = new Set(refs);
+  const rows = await accountDb(accountId).fulfillment.findMany({
+    where: {
+      connectionId,
+      // A cancelled / never-created shipment no longer stands for an order there: it never clashes.
+      status: { notIn: [...RELEASED_REFERENCE_STATUSES] },
+      OR: [{ externalId: { in: [...wanted] } }, { vendorReference: { in: [...wanted] } }],
+    },
+    select: { id: true, externalId: true, vendorReference: true },
+  });
+  const byRef = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const ref = effectiveReference(r);
+    if (!wanted.has(ref)) continue;
+    byRef.set(ref, [...(byRef.get(ref) ?? []), r]);
+  }
+  for (const [ref, owners] of byRef) if (owners.length > 1) out.set(ref, owners);
+  return out;
+}
+
+async function openReferenceClashTask(
+  accountId: string,
+  ref: string,
+  owners: { id: string; externalId: string; vendorReference: string | null }[],
+) {
+  const sorted = [...owners].sort((a, b) => a.id.localeCompare(b.id));
+  const entityId = sorted[0]!.id;
+  const labels = sorted.map((o) => referenceLabel(o)).join(", ");
+  await withAccountTransaction(accountId, async (tx, { lockKey }) => {
+    await lockKey(`eushipments:alert:${REFERENCE_CLASH_TASK}:${entityId}`);
+    const open = await tx.alert.findFirst({
+      where: {
+        kind: REFERENCE_CLASH_TASK,
+        entityType: "Fulfillment",
+        entityId,
+        status: { not: "RESOLVED" },
+      },
+      select: { id: true },
+    });
+    if (open) return;
+    await tx.alert.create({
+      data: {
+        accountId,
+        kind: REFERENCE_CLASH_TASK,
+        severity: "CRITICAL",
+        isTask: true,
+        title: `euShipments: номерът ${ref} е на няколко пратки (${labels}) — статусите им НЕ се следят; на страницата на поръчката „Номерът в склада е сменен“ → „Върни …“ (или нов номер) за грешната пратка`,
+        body: `orders-history is asked by reference only and ${ref} belongs to more than one live shipment of this connection (${labels}). Neither is polled until a person clears ("Върни <our id>") or corrects the warehouse reference of the wrong one on its order page; clearing works in any status.`,
+        entityType: "Fulfillment",
+        entityId,
+      },
+    });
   });
 }
 
@@ -1017,7 +1141,7 @@ export async function pollEuCod(accountId: string, connectionId: string, deps: R
         deliveredAt: { gte: new Date(now.getTime() - COD_LOOKBACK_MS) },
         order: { paymentMethod: "COD" },
       },
-      select: { id: true, externalId: true },
+      select: { id: true, externalId: true, vendorReference: true },
       take: 2000,
     });
     const tracking = new Map(
@@ -1044,7 +1168,7 @@ export async function pollEuCod(accountId: string, connectionId: string, deps: R
     for (const f of due) {
       let info;
       try {
-        info = await client.checkCodByOrder(f.externalId, false);
+        info = await client.checkCodByOrder(effectiveReference(f), false);
       } catch (err) {
         if (err instanceof EuShipmentsError && err.code === "auth_failed") throw err;
         // One bad reference must not stop the run (and then every next run) for all the others.
@@ -1053,7 +1177,13 @@ export async function pollEuCod(accountId: string, connectionId: string, deps: R
         const failed = { codCheckedAt: now, lastError: scrubText(String((err as Error).message), 300) };
         await db.eushipmentsTracking.upsert({
           where: { fulfillmentId: f.id },
-          create: { accountId, connectionId, fulfillmentId: f.id, referenceNumber: f.externalId, ...failed },
+          create: {
+            accountId,
+            connectionId,
+            fulfillmentId: f.id,
+            referenceNumber: effectiveReference(f),
+            ...failed,
+          },
           update: failed,
         });
         continue;
@@ -1063,7 +1193,13 @@ export async function pollEuCod(accountId: string, connectionId: string, deps: R
         missing++;
         await db.eushipmentsTracking.upsert({
           where: { fulfillmentId: f.id },
-          create: { accountId, connectionId, fulfillmentId: f.id, referenceNumber: f.externalId, ...base },
+          create: {
+            accountId,
+            connectionId,
+            fulfillmentId: f.id,
+            referenceNumber: effectiveReference(f),
+            ...base,
+          },
           update: base,
         });
         continue;
@@ -1080,7 +1216,13 @@ export async function pollEuCod(accountId: string, connectionId: string, deps: R
       await withAccountTransaction(accountId, async (tx) => {
         await tx.eushipmentsTracking.upsert({
           where: { fulfillmentId: f.id },
-          create: { accountId, connectionId, fulfillmentId: f.id, referenceNumber: f.externalId, ...data },
+          create: {
+            accountId,
+            connectionId,
+            fulfillmentId: f.id,
+            referenceNumber: effectiveReference(f),
+            ...data,
+          },
           update: data,
         });
         const updated = await tx.fulfillment.update({

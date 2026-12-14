@@ -6,6 +6,7 @@ import { enqueueOutboundInTx } from "@/server/outbox/outbox";
 import { warehouseCancelConfirmed, warehouseCancelRefused } from "@/server/override/cancel-effects";
 import { followShipment, transition } from "@/server/pipeline";
 import { settleAfterWarehouseCancel } from "@/server/override/settle-after-cancel";
+import { referenceLabel } from "./reference";
 
 /**
  * What a definite euShipments answer means for our records (P3-05). Runs in the worker, after the vendor
@@ -99,7 +100,7 @@ export function euEffects(accountOf: () => Promise<string>, connectionId: string
             kind: "eushipments_submit_failed",
             isTask: true,
             severity: "WARNING",
-            title: `euShipments rejected order ${f.externalId}`,
+            title: `euShipments rejected order ${referenceLabel(f)}`,
             body: scrubText(error, 2000),
             entityType: "Fulfillment",
             entityId: fulfillmentId,

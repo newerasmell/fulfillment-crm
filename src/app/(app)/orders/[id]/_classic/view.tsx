@@ -18,6 +18,8 @@ import { Card, PageHeader } from "@/components/ui/PageHeader";
 import { ghostButtonCls, tdCls, thCls } from "@/components/ui/form";
 import { DomainError } from "@/server/accounts";
 import { can } from "@/server/auth/rbac";
+import { vendorReferenceClearOnly, vendorReferenceEditable } from "@/server/eushipments/reference";
+import { ShipmentReference, VendorReferenceControl } from "@/components/ui/VendorReference";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
 import type { Finding } from "@/server/checks/findings";
 import { SHOPIFY_TEST_TAG } from "@/server/pipeline";
@@ -692,13 +694,22 @@ export async function ClassicOrderView({
                 {data.fulfillments.map((f) => (
                   <li key={f.id} className="flex flex-wrap items-center gap-2 border-b border-line-soft pb-2">
                     <WarehouseChip type={f.connectionType} name={f.connection} />
-                    <span className="font-mono text-[13px]">{f.externalId}</span>
+                    <ShipmentReference externalId={f.externalId} vendorReference={f.vendorReference} />
                     <StatusChip status={f.status} />
                     {f.rawStatus && (
                       <span className="text-xs text-muted">
                         {o("shipments.raw")}: {f.rawStatus}
                       </span>
                     )}
+                    {can(ctx.role, "connections.manage") &&
+                      (vendorReferenceEditable(f) || vendorReferenceClearOnly(f)) && (
+                        <VendorReferenceControl
+                          fulfillmentId={f.id}
+                          externalId={f.externalId}
+                          vendorReference={f.vendorReference}
+                          clearOnly={vendorReferenceClearOnly(f)}
+                        />
+                      )}
                     {(() => {
                       const row = cancelRow(f.id);
                       if (!row) return null;

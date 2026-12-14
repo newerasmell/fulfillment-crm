@@ -4599,5 +4599,30 @@
       "forbidden": "You may not fulfil orders.",
       "not_found": "The orders are no longer available."
     }
+  },
+  "vendorReference": {
+    "button": "Warehouse reference changed",
+    "hint": "If someone changed the order's reference in the euShipments cabinet, enter the new one — the CRM will follow the statuses by it. The shipment is NOT sent again.",
+    "label": "Reference at the warehouse now",
+    "reason": "Reason (optional)",
+    "reasonPlaceholder": "e.g. renamed in the cabinet by the warehouse",
+    "save": "Save",
+    "clear": "Back to {id}",
+    "cancel": "Cancel",
+    "clearOnlyHint": "The shipment is no longer at the warehouse: clear the reference so it never blocks another shipment.",
+    "inWarehouse": "at the warehouse",
+    "saved": "Saved — statuses are checked by {ref}.",
+    "errors": {
+      "forbidden": "Only an owner or admin can change the warehouse reference.",
+      "reference_invalid": "Up to 64 characters: Latin letters, digits and . _ - /",
+      "reference_unchanged": "The CRM already follows the shipment by this reference.",
+      "reference_taken": "Another shipment at this warehouse already uses this reference.",
+      "not_eushipments": "euShipments shipments only.",
+      "status_not_allowed": "Only for a shipment the warehouse has accepted (not queued, failed, unknown or cancelled).",
+      "cancel_in_flight": "A cancel of this shipment at the warehouse is still on its way or unresolved — wait for it or resolve it first.",
+      "not_found": "Shipment not found.",
+      "invalid": "Invalid input.",
+      "other": "Failed — try again."
+    }
   }
 }

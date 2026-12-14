@@ -9,6 +9,7 @@ import { EuVendorIds } from "./connection";
 import {
   pollEuBookings,
   pollEuCod,
+  pollEuOrder,
   pollEuOrders,
   syncEuCities,
   syncEuProducts,
@@ -22,6 +23,8 @@ export const EuConnectionJob = z.object({ accountId: z.string().min(1), connecti
 export type EuConnectionJob = z.infer<typeof EuConnectionJob>;
 export const EuCitiesJob = EuConnectionJob.extend({ countryId: z.number().int().positive() });
 export type EuCitiesJob = z.infer<typeof EuCitiesJob>;
+export const EuShipmentJob = EuConnectionJob.extend({ fulfillmentId: z.string().min(1) });
+export type EuShipmentJob = z.infer<typeof EuShipmentJob>;
 
 /**
  * Zod at the queue boundary: a malformed payload is never run. It throws, so pg-boss fails the job and it ends
@@ -43,6 +46,9 @@ export const enqueueEu = {
   syncProducts: one(QUEUES.eushipmentsSyncProducts.name),
   syncStock: one(QUEUES.eushipmentsSyncStock.name),
   pollOrders: one(QUEUES.eushipmentsPollOrders.name),
+  /** One shipment (singleton per shipment: a second click while it waits adds nothing). */
+  pollOrder: (boss: PgBoss, d: EuShipmentJob) =>
+    boss.send(QUEUES.eushipmentsPollOrder.name, d, { singletonKey: d.fulfillmentId }),
   pollBookings: one(QUEUES.eushipmentsPollBookings.name),
   pollCod: one(QUEUES.eushipmentsPollCod.name),
   syncCities: (boss: PgBoss, d: EuCitiesJob) =>
@@ -135,6 +141,13 @@ export async function registerEushipmentsWorkers(boss: PgBoss, opts: { pollingIn
     opts,
     each(QUEUES.eushipmentsPollOrders.name, pollEuOrders),
   );
+  await boss.work<EuShipmentJob>(QUEUES.eushipmentsPollOrder.name, opts, async (jobs) => {
+    for (const job of jobs) {
+      const data = parseEuJob(EuShipmentJob, job.data, QUEUES.eushipmentsPollOrder.name);
+      const info = await pollEuOrder(data.accountId, data.connectionId, data.fulfillmentId);
+      logger.info({ connectionId: data.connectionId, info }, "eushipments one-shipment poll done");
+    }
+  });
   await boss.work(QUEUES.eushipmentsAwbCheck.name, opts, async () => {
     // Deleted shipments a stale status put back: a task for a person (nothing changed). Never stops the AWB lookups.
     try {

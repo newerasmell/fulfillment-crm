@@ -18,6 +18,7 @@ import {
 import { setCountryCourier } from "@/server/eushipments/country-couriers";
 import { enqueueEu, enqueueManualSync, MANUAL_SYNCS, type ManualSync } from "@/server/eushipments/jobs";
 import { webBoss } from "@/server/jobs/boss";
+import { setVendorReference } from "@/server/eushipments/vendor-reference";
 
 /**
  * euShipments screens → services. Nothing here calls euShipments: syncs are queued for the worker (read calls
@@ -165,4 +166,32 @@ export async function saveCountryCourierAction(id: string, _prev: Result, form: 
   }
   revalidatePath(base(id));
   return { ok: true };
+}
+
+/**
+ * „Номерът в склада е сменен“: records (or clears, reference "") the reference euShipments uses now for one shipment,
+ * then queues a one-shipment orders-history poll for the worker. Nothing is sent to euShipments from here.
+ */
+export async function setVendorReferenceAction(
+  fulfillmentId: string,
+  reference: string,
+  reason: string,
+): Promise<{ ok: true; effectiveReference: string } | { error: string }> {
+  const ctx = await requireAccountContext();
+  let r;
+  try {
+    r = await setVendorReference(
+      actorFrom(ctx),
+      z.string().min(1).max(64).parse(fulfillmentId),
+      String(reference ?? ""),
+      String(reason ?? ""),
+      { enqueuePoll: async (job) => enqueueEu.pollOrder(await webBoss(), job) },
+    );
+  } catch (err) {
+    const e = toError(err);
+    return { error: e?.error ?? "invalid" };
+  }
+  revalidatePath(`/orders/${encodeURIComponent(r.orderId)}`);
+  revalidatePath("/shipments");
+  return { ok: true, effectiveReference: r.effectiveReference };
 }

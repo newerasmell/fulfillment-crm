@@ -9,6 +9,7 @@ import {
 } from "@/integrations/eushipments/fixtures/scrub";
 import { accountDb } from "@/server/db/client";
 import { euClientFor } from "./connection";
+import { effectiveReference } from "./reference";
 
 /**
  * `fixtures:record` for euShipments (GATE P3-G1, run by the owner, never in CI): runs the READ side once
@@ -46,15 +47,15 @@ export async function recordEuFixtures(
   if (courier) calls.push(["offices-by-courier", () => client.getOfficesPage(courier.courierId, 1, 50)]);
   const shipments = await db.fulfillment.findMany({
     where: { connectionId, status: { notIn: ["QUEUED", "SUBMITTING", "SUBMIT_FAILED"] } },
-    select: { externalId: true, status: true },
+    select: { externalId: true, vendorReference: true, status: true },
     orderBy: { createdAt: "desc" },
     take: KEEP,
   });
   if (shipments.length)
-    calls.push(["orders-history", () => client.ordersHistory(shipments.map((s) => s.externalId))]);
+    calls.push(["orders-history", () => client.ordersHistory(shipments.map((s) => effectiveReference(s)))]);
   const delivered = shipments.find((s) => s.status === "DELIVERED" || s.status === "COD_PAID");
   if (delivered)
-    calls.push(["check-cod-by-order", () => client.checkCodByOrder(delivered.externalId, false)]);
+    calls.push(["check-cod-by-order", () => client.checkCodByOrder(effectiveReference(delivered), false)]);
   const booking = await db.inboundShipment.findFirst({
     where: { connectionId, vendorId: { not: null } },
     orderBy: { createdAt: "desc" },

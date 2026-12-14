@@ -6,6 +6,7 @@ import { createFhbConnection } from "@/server/fhb/connection";
 import { createFhbTransportResolver } from "@/server/fhb/transport";
 import { applyOrderHistory, confirmDeleteByNotFound } from "@/server/eushipments/statuses";
 import { euTestGroup, euTestOrder } from "@/server/eushipments/test-fixtures";
+import { setVendorReference } from "@/server/eushipments/vendor-reference";
 import { euShipmentsTransportFor } from "@/server/eushipments/transport";
 import { confirmCanary, processOutbound } from "@/server/outbox/outbox";
 import type { TransportResolver } from "@/server/outbox/transport";
@@ -244,6 +245,54 @@ describe("Откажи в склада (cancel a shipment at the warehouse from 
         cancel(fulfillment.id, { ...g.owner, companyScope: ["some-other-company"] }),
       ).rejects.toMatchObject({ code: "not_found" });
       expect(await g.db.outboundRequest.count({ where: { fulfillmentId: fulfillment.id } })).toBe(0);
+    });
+  });
+
+  describe("„Номерът в склада е сменен“", () => {
+    it("the cancel addresses the warehouse reference, the key stays ours, and no change while it is in flight", async () => {
+      const { fulfillment } = await shipped();
+      const ref = `WH-WC-${n}`;
+      await setVendorReference(g.owner, fulfillment.id, ref);
+      await cancel(fulfillment.id);
+      const req = await g.db.outboundRequest.findFirstOrThrow({
+        where: { fulfillmentId: fulfillment.id, operation: "eushipments.deleteOrder" },
+      });
+      expect(req.idempotencyKey).toBe(`delete:${fulfillment.externalId}`);
+      expect((req.payload as { ctx: { referenceNumber: string } }).ctx.referenceNumber).toBe(ref);
+      for (const status of ["PENDING", "UNCERTAIN"] as const) {
+        await g.db.outboundRequest.update({ where: { id: req.id }, data: { status } });
+        await expect(setVendorReference(g.owner, fulfillment.id, `${ref}-2`)).rejects.toMatchObject({
+          code: "cancel_in_flight",
+        });
+      }
+      // Settled (refused by the warehouse): the reference may change again.
+      await g.db.outboundRequest.update({ where: { id: req.id }, data: { status: "FAILED" } });
+      await expect(setVendorReference(g.owner, fulfillment.id, `${ref}-2`)).resolves.toMatchObject({
+        vendorReference: `${ref}-2`,
+      });
+    });
+
+    it("a lost delete is confirmed by two „not found“ only for the reference the delete addressed", async () => {
+      const { fulfillment } = await shipped();
+      await cancel(fulfillment.id);
+      const req = await g.db.outboundRequest.findFirstOrThrow({
+        where: { fulfillmentId: fulfillment.id, operation: "eushipments.deleteOrder" },
+      });
+      await g.db.outboundRequest.update({
+        where: { id: req.id },
+        data: { status: "UNCERTAIN", lockedAt: new Date(Date.now() - 60_000) },
+      });
+      // Renamed after the delete went out (written directly: the service refuses it while the cancel is unsettled).
+      await g.db.fulfillment.update({
+        where: { id: fulfillment.id },
+        data: { vendorReference: `WH-CD-${n}` },
+      });
+      expect(await confirmDeleteByNotFound(g.accountId, fulfillment.id, new Date())).toBe(false);
+      expect(await shipStatus(fulfillment.id)).toBe("ACCEPTED");
+      // The same reference the delete addressed: confirmed as before.
+      await g.db.fulfillment.update({ where: { id: fulfillment.id }, data: { vendorReference: null } });
+      expect(await confirmDeleteByNotFound(g.accountId, fulfillment.id, new Date())).toBe(true);
+      expect(await shipStatus(fulfillment.id)).toBe("CANCELLED");
     });
   });
 

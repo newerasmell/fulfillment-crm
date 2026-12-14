@@ -162,6 +162,8 @@ export function searchWhere(raw: string): Prisma.FulfillmentWhereInput {
   const or: Prisma.FulfillmentWhereInput[] = [
     { order: { number: { contains: q, mode: "insensitive" } } },
     { externalId: { contains: q, mode: "insensitive" } },
+    // „Номерът в склада е сменен“: the reference euShipments uses now finds it too.
+    { vendorReference: { contains: q, mode: "insensitive" } },
     { vendorOrderId: { equals: q } },
     { vendorUid: { equals: q } },
     { trackingNumbers: { has: q } },
@@ -587,7 +589,7 @@ export async function getShipment(ctx: BoardCtx, id: string, now = new Date()) {
     }),
     db.fulfillment.findUnique({
       where: { id: sid },
-      select: { variableSymbol: true, deliveryPoint: true, vendorUid: true },
+      select: { variableSymbol: true, deliveryPoint: true, vendorUid: true, vendorReference: true },
     }),
     db.fhbTicket.findUnique({
       where: { accountId_fulfillmentId: { accountId: ctx.accountId, fulfillmentId: sid } },
