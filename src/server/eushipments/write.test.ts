@@ -4,10 +4,11 @@ import { EU_OPS, EuShipmentsTransport } from "@/integrations/eushipments/adapter
 import { EuShipmentsClient } from "@/integrations/eushipments/client";
 import R from "@/integrations/eushipments/__fixtures__/responses.json";
 import { DomainError } from "@/server/accounts";
-import { accountDb, systemDb } from "@/server/db/client";
+import { accountDb, systemDb, withAccountTransaction } from "@/server/db/client";
 import { processOutbound } from "@/server/outbox/outbox";
 import { addDays, sofiaToday } from "@/integrations/eushipments/validators";
 import { euTestGroup, euTestOrder } from "./test-fixtures";
+import { setVendorReference } from "./vendor-reference";
 import { effectFailureAlert, euShipmentsTransportFor } from "./transport";
 import {
   queueEuBooking,
@@ -20,6 +21,7 @@ import {
   previewEuOrderPayload,
   referenceFor,
   reshipReference,
+  type ReshipDb,
 } from "./write";
 
 // Mocked euShipments only — tests never call the vendor (CLAUDE.md).
@@ -258,9 +260,18 @@ describe("euShipments write side through the outbox (DB)", () => {
   });
 
   it("reship reference: re-queue keeps it, a live shipment keeps it (duplicate refused), after a cancel -2, -3", async () => {
-    const db = (rows: { externalId: string; status: string }[]) => ({
-      fulfillment: { findMany: async () => rows },
-    });
+    const db = (rows: { externalId: string; status: string }[]): ReshipDb => {
+      function findMany(args: { select: { externalId: true; status: true } }): Promise<typeof rows>;
+      function findMany(args: {
+        select: { vendorReference: true };
+      }): Promise<{ vendorReference: string | null }[]>;
+      async function findMany(args: {
+        select: object;
+      }): Promise<typeof rows | { vendorReference: string | null }[]> {
+        return "vendorReference" in args.select ? [] : rows;
+      }
+      return { fulfillment: { findMany } };
+    };
     expect(await reshipReference(db([]), "c", "o", "1-TST2849")).toBe("1-TST2849");
     expect(
       await reshipReference(
@@ -287,6 +298,133 @@ describe("euShipments write side through the outbox (DB)", () => {
         "1-TST2849",
       ),
     ).toBe("1-TST2849-3");
+  });
+
+  it("reship reference: a warehouse reference of another shipment („Номер в склада“) counts as used", async () => {
+    function findMany(args: {
+      select: { externalId: true; status: true };
+    }): Promise<{ externalId: string; status: string }[]>;
+    function findMany(args: {
+      select: { vendorReference: true };
+    }): Promise<{ vendorReference: string | null }[]>;
+    async function findMany(args: { select: object }) {
+      return "vendorReference" in args.select
+        ? [{ vendorReference: "1-TST2849-2" }, { vendorReference: null }]
+        : [{ externalId: "1-TST2849", status: "CANCELLED" }];
+    }
+    const db: ReshipDb = { fulfillment: { findMany } };
+    expect(await reshipReference(db, "c", "o", "1-TST2849")).toBe("1-TST2849-3");
+  });
+
+  it("create: a reference that is another shipment's „Номер в склада“ is refused before sending", async () => {
+    const { order, product } = await euTestOrder(g, { number: "#1950" });
+    await mapProduct(product.id, `ref-${product.sku}`);
+    const { order: renamedOrder } = await euTestOrder(g, { number: "#1951" });
+    const renamed = await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: renamedOrder.id,
+        connectionId: g.connection.id,
+        externalId: "TST-1951",
+        vendorReference: "TST-1950",
+        status: "ACCEPTED",
+      },
+    });
+    const findings = await previewEuOrderFindings(g.accountId, {
+      orderId: order.id,
+      connectionId: g.connection.id,
+    });
+    const taken = findings.find((f) => f.code === "reference_taken");
+    expect(taken?.severity).toBe("block");
+    expect(taken?.message_en).toContain("TST-1951");
+    await g.db.fulfillment.update({ where: { id: renamed.id }, data: { vendorReference: null } });
+    expect(
+      (await previewEuOrderFindings(g.accountId, { orderId: order.id, connectionId: g.connection.id })).map(
+        (f) => f.code,
+      ),
+    ).not.toContain("reference_taken");
+  });
+
+  it("create: a cancelled shipment's warehouse reference is released and blocks nothing", async () => {
+    const { order, product } = await euTestOrder(g, { number: "#1960" });
+    await mapProduct(product.id, `ref-${product.sku}`);
+    const { order: oldOrder } = await euTestOrder(g, { number: "#1961" });
+    await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: oldOrder.id,
+        connectionId: g.connection.id,
+        externalId: "TST-1961",
+        vendorReference: "TST-1960",
+        status: "CANCELLED",
+      },
+    });
+    const findings = await previewEuOrderFindings(g.accountId, {
+      orderId: order.id,
+      connectionId: g.connection.id,
+    });
+    expect(findings.map((f) => f.code)).not.toContain("reference_taken");
+    const q = await queueEuOrder(g.owner, { orderId: order.id, connectionId: g.connection.id });
+    expect(q.status).toBe("queued");
+  });
+
+  it("create: a warehouse reference recorded after the preflight is caught under the lock before the insert", async () => {
+    const { order, product } = await euTestOrder(g, { number: "#1965" });
+    await mapProduct(product.id, `ref-${product.sku}`);
+    const { order: otherOrder } = await euTestOrder(g, { number: "#1966" });
+    const other = await g.db.fulfillment.create({
+      data: {
+        accountId: g.accountId,
+        orderId: otherOrder.id,
+        connectionId: g.connection.id,
+        externalId: "TST-1966",
+        status: "ACCEPTED",
+      },
+    });
+    // A rename holds the connection's vendor-reference key and has not committed yet: the preflight cannot see it.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const rename = withAccountTransaction(g.accountId, async (tx, { lockKey }) => {
+      await lockKey(`eushipments:vendor-reference:${g.connection.id}`);
+      await tx.fulfillment.update({ where: { id: other.id }, data: { vendorReference: "TST-1965" } });
+      locked();
+      await held;
+    });
+    await isLocked;
+    const create = queueEuOrder(g.owner, { orderId: order.id, connectionId: g.connection.id });
+    await new Promise((r) => setTimeout(r, 1500)); // the preflight passes, run() waits for the key
+    release();
+    await rename;
+    await expect(create).rejects.toMatchObject({ code: "reference_taken" });
+    expect(await g.db.fulfillment.count({ where: { orderId: order.id } })).toBe(0);
+  });
+
+  it("create vs. recording the same warehouse reference elsewhere at the same moment: never both", async () => {
+    for (let i = 0; i < 4; i++) {
+      const { order, product } = await euTestOrder(g, { number: `#197${i}` });
+      await mapProduct(product.id, `ref-${product.sku}`);
+      const { order: otherOrder } = await euTestOrder(g, { number: `#198${i}` });
+      const other = await g.db.fulfillment.create({
+        data: {
+          accountId: g.accountId,
+          orderId: otherOrder.id,
+          connectionId: g.connection.id,
+          externalId: `TST-198${i}`,
+          status: "ACCEPTED",
+        },
+      });
+      const [created, renamed] = await Promise.allSettled([
+        queueEuOrder(g.owner, { orderId: order.id, connectionId: g.connection.id }),
+        setVendorReference(g.owner, other.id, `TST-197${i}`),
+      ]);
+      const queued = created.status === "fulfilled" && created.value.status === "queued";
+      expect(queued && renamed.status === "fulfilled").toBe(false);
+      expect(queued || renamed.status === "fulfilled").toBe(true);
+      if (created.status === "rejected") expect(created.reason).toMatchObject({ code: "reference_taken" });
+      if (renamed.status === "rejected") expect(renamed.reason).toMatchObject({ code: "reference_taken" });
+    }
   });
 
   it("'not found' (even twice, for a shipment that existed) never cancels: a task for a person", async () => {

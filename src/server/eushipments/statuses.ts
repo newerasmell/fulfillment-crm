@@ -18,6 +18,7 @@ import { scrubText } from "@/lib/scrub";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
 import { CANCEL_OPERATIONS, crmCancelLeft, warehouseCancelConfirmed } from "@/server/override/cancel-effects";
 import { followShipment, isSupersededShipment, transition, VENDOR_FROM } from "@/server/pipeline";
+import { effectiveReference, referenceLabel } from "./reference";
 
 /**
  * euShipments status tracking on the CRM side (P3-03): the per-group mapping table, applying an
@@ -203,6 +204,8 @@ export interface ApplyResult {
   newEvents: number;
   stopPolling: boolean;
   alerts: string[];
+  /** expectRef given and the shipment is known by another reference now: nothing applied (a stale answer). */
+  stale?: true;
 }
 
 /**
@@ -218,6 +221,8 @@ export async function applyOrderHistory(
   fulfillmentId: string,
   item: HistoryItem,
   now: Date = new Date(),
+  /** The reference the answer was asked for: applied only while the shipment is still known by it. */
+  opts: { expectRef?: string } = {},
 ): Promise<ApplyResult> {
   const table = await loadStatusTable(accountId);
   const settingsFor = async (tx: Prisma.TransactionClient, connectionId: string) =>
@@ -235,6 +240,7 @@ export async function applyOrderHistory(
         orderId: true,
         connectionId: true,
         externalId: true,
+        vendorReference: true,
         status: true,
         rawStatus: true,
         trackingNumbers: true,
@@ -243,6 +249,8 @@ export async function applyOrderHistory(
         carrier: true,
       },
     });
+    if (opts.expectRef !== undefined && effectiveReference(f) !== opts.expectRef)
+      return { category: null, status: f.status, newEvents: 0, stopPolling: false, alerts: [], stale: true };
     // Shipments created before the courier was recorded: take it from the create-order the CRM sent (courierId).
     let carrier = f.carrier;
     if (!carrier) {
@@ -379,13 +387,13 @@ export async function applyOrderHistory(
         kind: "eushipments_cancelled_at_vendor",
         severity: "CRITICAL",
         isTask: true,
-        title: `euShipments: пратка ${f.externalId} е изтрита/анулирана в кабинета — изпратете поръчката отново или я откажете в Shopify`,
-        body: `Shipment ${f.externalId}: "${scrubText(latest.record.STATUS, 200)}"`,
+        title: `euShipments: пратка ${referenceLabel(f)} е изтрита/анулирана в кабинета — изпратете поръчката отново или я откажете в Shopify`,
+        body: `Shipment ${referenceLabel(f)}: "${scrubText(latest.record.STATUS, 200)}"`,
         fulfillmentId,
         accountId,
       });
 
-    const body = `Shipment ${f.externalId}: "${scrubText(latest.record.STATUS, 200)}"${
+    const body = `Shipment ${referenceLabel(f)}: "${scrubText(latest.record.STATUS, 200)}"${
       latest.record.COMMENT ? ` (${scrubText(latest.record.COMMENT, 200)})` : ""
     } at ${latest.record.DATE ?? "?"}`;
     const kind = !rule.matched && rule.family ? null : alertFor(rule.category, rule.key);
@@ -438,7 +446,7 @@ export async function confirmDeleteByNotFound(
     await lockKey(`eushipments:fulfillment:${fulfillmentId}`);
     const f = await tx.fulfillment.findUniqueOrThrow({
       where: { id: fulfillmentId },
-      select: { id: true, orderId: true, status: true, externalId: true },
+      select: { id: true, orderId: true, status: true, externalId: true, vendorReference: true },
     });
     if (f.status === "CANCELLED" || (await isSupersededShipment(tx, f.id))) return false;
     // Only a delete whose answer was lost (UNCERTAIN, not one still on its way) and "not found" both times after it.
@@ -446,17 +454,23 @@ export async function confirmDeleteByNotFound(
     const del = await tx.outboundRequest.findFirst({
       where: { accountId, fulfillmentId: f.id, operation: { in: [...CANCEL_OPERATIONS] } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: { status: true, lockedAt: true, createdAt: true },
+      select: { status: true, lockedAt: true, createdAt: true, payload: true },
     });
     if (!del || del.status !== "UNCERTAIN" || previousNotFoundAt <= (del.lockedAt ?? del.createdAt))
       return false;
+    // The delete must have addressed the reference the poller just asked for ("not found" by another one proves
+    // nothing about it).
+    // A request without one (written before references were recorded on it) addressed our externalId.
+    const raw = (del.payload as { ctx?: { referenceNumber?: unknown } } | null)?.ctx?.referenceNumber;
+    const deletedRef = typeof raw === "string" && raw ? raw : f.externalId;
+    if (deletedRef !== effectiveReference(f)) return false;
     // Not proof on its own: the order is not sent again until a person checked the cabinet (validateOrder).
     await openAlertOnce(tx, {
       kind: "eushipments_delete_unconfirmed",
       severity: "CRITICAL",
       isTask: true,
-      title: `euShipments: изтриването на ${f.externalId} не е потвърдено — проверете в кабинета, че я няма, и затворете задачата (чак тогава изпратете отново)`,
-      body: `The CRM asked euShipments to delete ${f.externalId}; the answer was lost and orders-history no longer lists it. That is taken as the delete, but orders-history does not list every order: check the cabinet.`,
+      title: `euShipments: изтриването на ${referenceLabel(f)} не е потвърдено — проверете в кабинета, че я няма, и затворете задачата (чак тогава изпратете отново)`,
+      body: `The CRM asked euShipments to delete ${referenceLabel(f)}; the answer was lost and orders-history no longer lists it. That is taken as the delete, but orders-history does not list every order: check the cabinet.`,
       fulfillmentId: f.id,
       accountId,
     });

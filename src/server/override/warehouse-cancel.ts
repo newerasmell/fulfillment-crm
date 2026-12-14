@@ -20,6 +20,7 @@ import { scopedOrderForChoice } from "./options";
 import { assertWarehouseReason } from "./reasons";
 import { cancelRefusal } from "./reroute";
 import { settleAfterWarehouseCancel } from "@/server/override/settle-after-cancel";
+import { effectiveReference } from "@/server/eushipments/reference";
 
 /**
  * "Откажи в склада" (owner request 2026-11-03): cancel one active shipment at its warehouse from the CRM, without
@@ -80,6 +81,8 @@ function cancelWrite(
   f: {
     id: string;
     externalId: string;
+    /** euShipments: the reference the warehouse uses now (renamed in its cabinet); null = externalId. */
+    vendorReference?: string | null;
     vendorOrderId?: string | null;
     manualShipment?: { id: string } | null;
     trackingNumbers?: string[];
@@ -106,7 +109,9 @@ function cancelWrite(
       body: {},
       ctx: {
         fulfillmentId: f.id,
-        referenceNumber: f.externalId,
+        // The reference the warehouse knows it by (DELETE /orders-delete/{ref} and its read-back); the key stays ours.
+        // f is (re-)read under the Order row lock, which setVendorReference takes too: always the current reference.
+        referenceNumber: effectiveReference(f),
         ...(f.vendorOrderId && !f.manualShipment ? { vendorOrderId: f.vendorOrderId } : {}),
         // Our AWB: tells our order from another one with the same reference after a refused delete.
         ...(f.trackingNumbers?.length ? { awbs: f.trackingNumbers } : {}),

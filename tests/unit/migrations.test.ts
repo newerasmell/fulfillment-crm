@@ -28,6 +28,11 @@ INSERT INTO "Order"(id,"accountId",source,number,currency,subtotal,total,"paymen
   VALUES ('o1','accA','MANUAL','1','EUR',1,1,'COD',now(),now());
 INSERT INTO "Fulfillment"(id,"accountId","orderId","connectionId","externalId",status,"updatedAt")
   VALUES ('f1','accA','o1','c1','AAA-1','CANCELLED',now()),('f2','accA','o1','c1','AAA-1-2','ACCEPTED',now());
+INSERT INTO "FulfillmentConnection"(id,"accountId",type,name,"updatedAt") VALUES ('c2','accA','EUSHIPMENTS','EU',now());
+INSERT INTO "Order"(id,"accountId",source,number,currency,subtotal,total,"paymentMethod","placedAt","updatedAt")
+  VALUES ('o3','accA','MANUAL','3','EUR',1,1,'COD',now(),now()),('o4','accA','MANUAL','4','EUR',1,1,'COD',now(),now());
+INSERT INTO "Fulfillment"(id,"accountId","orderId","connectionId","externalId",status,"vendorOrderId","updatedAt")
+  VALUES ('f4','accA','o3','c2','AAA-3','ACCEPTED','9001',now()),('f5','accA','o4','c2','AAA-4','DELIVERED',NULL,now());
 INSERT INTO "Company"(id,"accountId",name,"updatedAt") VALUES ('co1','accA','Фирма А',now());
 INSERT INTO "ManualShipment"(id,"accountId","orderId",kind,"connectionId","updatedAt")
   VALUES ('ms1','accA','o1','LABEL','c1',now());
@@ -81,8 +86,11 @@ describe("newest migration on a populated database", () => {
       const missing = await check.query(
         `SELECT count(*)::int AS n FROM _prisma_migrations WHERE finished_at IS NULL`,
       );
+      // Existing rows survive the newest migration (no destructive rewrite of a populated table).
+      const kept = await check.query(`SELECT count(*)::int AS n FROM "Fulfillment"`);
       await check.end();
       expect(missing.rows[0].n).toBe(0);
+      expect(kept.rows[0].n).toBe(5);
     } finally {
       const c = new pg.Client({ connectionString: adminUrl });
       await c.connect();

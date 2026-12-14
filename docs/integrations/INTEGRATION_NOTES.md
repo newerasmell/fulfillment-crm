@@ -385,6 +385,20 @@ that table does not know.
   HTTP 200 with a null body.
 - Poll cadence: open orders every 15 min in batches of 100; orders in final status stop polling,
   except returns which are polled until *Returned to Warehouse* / *Product returned to stock*.
+- **A reference renamed in the cabinet.** orders-history (and check-cod-by-order, `DELETE /orders-delete/{ref}`) can
+  only find an order BY reference, so an order renamed in the euShipments cabinet is never found again (it stays
+  ACCEPTED, raises "not found"/stuck tasks and misses the delivery). An OWNER / ADMIN records the reference the
+  warehouse uses now on the shipment („Номерът в склада е сменен“ → `Fulfillment.vendorReference`, unique per
+  connection, audited, clearable). Every lookup of an existing order by reference uses `vendorReference ?? externalId`
+  (src/server/eushipments/reference.ts); `externalId`, idempotency keys, the outbox and create-order never change, so
+  this never resends anything. Only for shipments the warehouse has (ACCEPTED or later), and **never while a cancel
+  at the warehouse is on its way or UNCERTAIN** (`cancel_in_flight`): the delete, its read-back and the "not found"
+  delete confirmation must keep addressing the same reference (the confirmation also checks the delete's
+  `ctx.referenceNumber` against the current one). A reference that two shipments of a connection are known by is
+  never polled (orders-history cannot tell them apart): one CRITICAL task `eushipments_reference_clash`; create-order
+  refuses a reference that is another live shipment's warehouse reference (re-checked inside its transaction), and a
+  reship never picks one. A recorded reference can be cleared in any status; CANCELLED / SUBMIT_FAILED shipments are
+  ignored by these clash checks. A reference change and a cancel serialise on the order row lock.
 
 **Status mapping is by `STATUS` text.** Normalise before matching: trim, lowercase, replace Cyrillic
 look-alike letters with Latin (spec has "Оn hold" with a Cyrillic О), unify dashes (spec uses a plain

@@ -262,6 +262,7 @@ export async function getOrderReview(actor: ScopedActor, orderId: string) {
     fulfillments: fulfillments.map((f) => ({
       id: f.id,
       externalId: f.externalId,
+      vendorReference: f.vendorReference,
       connection: f.connection.name,
       connectionType: f.connection.type,
       status: f.status,

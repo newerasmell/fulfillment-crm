@@ -32,6 +32,7 @@ import { enqueueOutbound, enqueueOutboundInTx } from "@/server/outbox/outbox";
 import { queueGate } from "@/server/pipeline";
 import type { ScopedActor } from "@/server/stores";
 import { loadEuConnection } from "./connection";
+import { effectiveReference, RELEASED_REFERENCE_STATUSES } from "./reference";
 
 /**
  * euShipments write services (P3-05). Nothing here calls the vendor: each function validates, records our
@@ -170,12 +171,21 @@ export type QueueOrderResult =
  * euShipments refuses a reference that belongs to a deleted shipment, and our (connectionId, externalId) unique
  * index allows one shipment per reference.
  */
-export async function reshipReference(
-  db: { fulfillment: { findMany: (args: object) => Promise<{ externalId: string; status: string }[]> } },
-  connectionId: string,
-  orderId: string,
-  base: string,
-) {
+/** The two reads reshipReference makes (typed per select, so a test can stub them without the Prisma client). */
+export interface ReshipDb {
+  fulfillment: {
+    findMany(args: {
+      where: { connectionId: string; orderId: string };
+      select: { externalId: true; status: true };
+    }): Promise<{ externalId: string; status: string }[]>;
+    findMany(args: {
+      where: { connectionId: string; vendorReference: { startsWith: string } };
+      select: { vendorReference: true };
+    }): Promise<{ vendorReference: string | null }[]>;
+  };
+}
+
+export async function reshipReference(db: ReshipDb, connectionId: string, orderId: string, base: string) {
   const earlier = await db.fulfillment.findMany({
     where: { connectionId, orderId },
     select: { externalId: true, status: true },
@@ -186,7 +196,16 @@ export async function reshipReference(
   // A shipment that may exist at the vendor keeps its reference, so the duplicate check refuses a second one.
   const live = earlier.find((e) => e.status !== "CANCELLED");
   if (live) return live.externalId;
-  const used = new Set(earlier.map((e) => e.externalId));
+  // A reference the warehouse uses for another shipment of the connection („Номерът в склада е сменен“) is taken too:
+  // orders-history could not tell the two apart.
+  const renamed = await db.fulfillment.findMany({
+    where: { connectionId, vendorReference: { startsWith: base } },
+    select: { vendorReference: true },
+  });
+  const used = new Set([
+    ...earlier.map((e) => e.externalId),
+    ...renamed.map((r) => r.vendorReference).filter((v): v is string => !!v),
+  ]);
   if (!used.has(base)) return base;
   let n = 2;
   while (used.has(`${base}-${n}`)) n++;
@@ -473,6 +492,26 @@ async function euOrderPreflight(
     where: { connectionId: connection.id, externalId: reference, orderId: { not: order.id } },
     select: { order: { select: { number: true } } },
   });
+  // The warehouse already knows another shipment of this connection by this reference (renamed in its cabinet).
+  const renamedClash = clash
+    ? null
+    : await db.fulfillment.findFirst({
+        where: {
+          connectionId: connection.id,
+          vendorReference: reference,
+          status: { notIn: [...RELEASED_REFERENCE_STATUSES] },
+        },
+        select: { externalId: true, order: { select: { number: true } } },
+      });
+  if (renamedClash)
+    findings.push(
+      block(
+        "reference_taken",
+        "awb.referenceNumber",
+        `Номерът ${reference} вече е „Номер в склада“ на пратка ${renamedClash.externalId} (поръчка ${renamedClash.order.number}). Поправете номера в склада на онази пратка, преди да изпратите тази.`,
+        `The reference ${reference} is already the warehouse reference of shipment ${renamedClash.externalId} (order ${renamedClash.order.number}). Correct that shipment's warehouse reference before sending this one.`,
+      ),
+    );
   if (clash)
     findings.push(
       block(
@@ -739,6 +778,18 @@ export async function queueEuOrder(
   const run = () =>
     withAccountTransaction(actor.accountId, async (tx, { lockKey, lockForUpdate }) => {
       await lockKey(`eushipments:order:${connection.id}:${reference}`);
+      // „Номерът в склада е сменен“ checks our externalIds under this key: a warehouse reference recorded since the
+      // preflight is seen here, before the shipment is created (a live one only: a cancelled one is released).
+      await lockKey(`eushipments:vendor-reference:${connection.id}`);
+      const renamed = await tx.fulfillment.findFirst({
+        where: {
+          connectionId: connection.id,
+          vendorReference: reference,
+          status: { notIn: [...RELEASED_REFERENCE_STATUSES] },
+        },
+        select: { id: true },
+      });
+      if (renamed) throw new DomainError("reference_taken");
       const existing = await tx.fulfillment.findUnique({
         where: { connectionId_externalId: { connectionId: connection.id, externalId: reference } },
       });
@@ -892,40 +943,65 @@ export async function queueEuOrderDeletion(
 ) {
   assertCan(actor.role, "orders.fulfill");
   const db = accountDb(actor.accountId);
-  const f = await db.fulfillment.findUnique({
+  const head = await db.fulfillment.findUnique({
     where: { id: fulfillmentId },
-    include: { order: true, manualShipment: { select: { id: true } } },
+    select: { orderId: true, connectionId: true, order: { select: { companyId: true } } },
   });
-  if (!f || (actor.companyScope && (!f.order.companyId || !actor.companyScope.includes(f.order.companyId))))
+  if (
+    !head ||
+    (actor.companyScope && (!head.order.companyId || !actor.companyScope.includes(head.order.companyId)))
+  )
     throw new DomainError("not_found");
-  await euConnectionFor(actor, f.connectionId);
-  if (!isEuOrderDeletable(f, now)) throw new DomainError("not_deletable");
-  const { request, created } = await enqueueOutbound({
-    accountId: actor.accountId,
-    connectionId: f.connectionId,
-    operation: EU_OPS.deleteOrder,
-    idempotencyKey: `delete:${f.externalId}`,
-    payload: json({
-      body: {},
-      ctx: {
+  await euConnectionFor(actor, head.connectionId);
+  // Read and enqueue under the order row lock: „Номерът в склада е сменен“ takes the same lock, so the delete
+  // always carries the reference that is current when it is queued (and no change slips in between).
+  const run = () =>
+    withAccountTransaction(actor.accountId, async (tx, { lockForUpdate }) => {
+      await lockForUpdate("Order", head.orderId);
+      const f = await tx.fulfillment.findUniqueOrThrow({
+        where: { id: fulfillmentId },
+        include: { manualShipment: { select: { id: true } } },
+      });
+      if (!isEuOrderDeletable(f, now)) throw new DomainError("not_deletable");
+      const referenceNumber = effectiveReference(f);
+      const out = await enqueueOutboundInTx(tx, {
+        accountId: actor.accountId,
+        connectionId: f.connectionId,
+        operation: EU_OPS.deleteOrder,
+        idempotencyKey: `delete:${f.externalId}`,
+        payload: json({
+          body: {},
+          ctx: {
+            fulfillmentId: f.id,
+            // The reference the warehouse knows it by (renamed in the cabinet → vendorReference); the key stays ours.
+            referenceNumber,
+            // A label shipment's vendorOrderId is the courier AWB, not an euShipments order id.
+            ...(f.vendorOrderId && !f.manualShipment ? { vendorOrderId: f.vendorOrderId } : {}),
+            // Our AWB: tells our order from another one with the same reference after a refused delete.
+            ...(f.trackingNumbers.length ? { awbs: f.trackingNumbers } : {}),
+          },
+        }),
         fulfillmentId: f.id,
-        referenceNumber: f.externalId,
-        // A label shipment's vendorOrderId is the courier AWB, not an euShipments order id.
-        ...(f.vendorOrderId && !f.manualShipment ? { vendorOrderId: f.vendorOrderId } : {}),
-        // Our AWB: tells our order from another one with the same reference after a refused delete.
-        ...(f.trackingNumbers.length ? { awbs: f.trackingNumbers } : {}),
-      },
-    }),
-    fulfillmentId: f.id,
-    createdById: actor.userId,
-  });
+        createdById: actor.userId,
+      });
+      return { ...out, referenceNumber, id: f.id };
+    });
+  let res;
+  try {
+    res = await run();
+  } catch (err) {
+    // A concurrent enqueue of the same key: the second attempt finds the row (as enqueueOutbound does).
+    if (!isUniqueViolation(err)) throw err;
+    res = await run();
+  }
+  const { request, created, referenceNumber } = res;
   await recordAudit({
     accountId: actor.accountId,
     userId: actor.userId,
     action: "eushipments.order_delete_queued",
     entityType: "Fulfillment",
-    entityId: f.id,
-    after: { referenceNumber: f.externalId, requestId: request.id },
+    entityId: res.id,
+    after: { referenceNumber, requestId: request.id },
   });
   return { request, created };
 }

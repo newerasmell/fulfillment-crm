@@ -19,6 +19,7 @@ import { invalidateCheck, recordTimelineEvent } from "./choice";
 import { INACTIVE_SHIPMENT, isRerouteOpen } from "./guards";
 import { eligibleConnections, scopedOrderForChoice, warehouseOptions, type WarehouseOption } from "./options";
 import { assertWarehouseReason } from "./reasons";
+import { effectiveReference } from "@/server/eushipments/reference";
 
 /**
  * "Пренасочи към друг склад" — after sending (P4-09). OWNER/ADMIN only (orders.reroute), and only while the shipment
@@ -85,6 +86,8 @@ function cancelWrite(
   f: {
     id: string;
     externalId: string;
+    /** euShipments: the reference the warehouse uses now (renamed in its cabinet); null = externalId. */
+    vendorReference?: string | null;
     vendorOrderId?: string | null;
     manualShipment?: { id: string } | null;
     trackingNumbers?: string[];
@@ -105,7 +108,9 @@ function cancelWrite(
       body: {},
       ctx: {
         fulfillmentId: f.id,
-        referenceNumber: f.externalId,
+        // The reference the warehouse knows it by (DELETE /orders-delete/{ref} and its read-back); the key stays ours.
+        // f is (re-)read under the Order row lock, which setVendorReference takes too: always the current reference.
+        referenceNumber: effectiveReference(f),
         ...(f.vendorOrderId && !f.manualShipment ? { vendorOrderId: f.vendorOrderId } : {}),
         // Our AWB: tells our order from another one with the same reference after a refused delete.
         ...(f.trackingNumbers?.length ? { awbs: f.trackingNumbers } : {}),

@@ -1,5 +1,6 @@
 import type { OutboundStatus, Prisma } from "@/generated/prisma/client";
 import { scrubText } from "@/lib/scrub";
+import { referenceLabel } from "@/server/eushipments/reference";
 import { isRerouteOwnedShipment, transition } from "@/server/pipeline";
 import { queueTagChange } from "@/server/shopify/tag-queue";
 import { recordSkuIncident } from "@/server/warehouse-cases/sku";
@@ -249,7 +250,7 @@ export async function warehouseCancelRefused(
   if (await isRerouteOwnedShipment(tx, input.fulfillmentId)) return false;
   const f = await tx.fulfillment.findUnique({
     where: { id: input.fulfillmentId },
-    select: { externalId: true, order: { select: { number: true } } },
+    select: { externalId: true, vendorReference: true, order: { select: { number: true } } },
   });
   if (!f) return false;
   await openOrderTask(tx, {
@@ -257,7 +258,7 @@ export async function warehouseCancelRefused(
     orderId: input.orderId,
     kind: "warehouse_cancel_refused",
     severity: "WARNING",
-    title: `Поръчка ${f.order.number}: складът отказа да откаже пратка ${f.externalId} — тя остава в склада`,
+    title: `Поръчка ${f.order.number}: складът отказа да откаже пратка ${referenceLabel(f)} — тя остава в склада`,
     body: `The warehouse refused the cancel (${input.detail}). Nothing was changed; cancel it in the warehouse cabinet if needed.`,
   });
   const order = await tx.order.findUniqueOrThrow({ where: { id: input.orderId }, select: { status: true } });

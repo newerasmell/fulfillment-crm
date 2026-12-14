@@ -7,6 +7,7 @@ import { crmCancelLeft, warehouseCancelConfirmed } from "@/server/override/cance
 import { isSupersededShipment } from "@/server/pipeline";
 import { advanceOrderStatus } from "./statuses";
 import { euReadClientFor } from "./connection";
+import { referenceLabel } from "./reference";
 import { CONFIRMED_DELETE_EVENT, REVIVED_TASK, revivedMarker } from "./delete-events";
 export { CONFIRMED_DELETE_EVENT, REVIVED_TASK } from "./delete-events";
 import { settleAfterWarehouseCancel } from "@/server/override/settle-after-cancel";
@@ -70,6 +71,7 @@ export async function checkProblemShipmentsByAwb(
       connectionId: true,
       orderId: true,
       externalId: true,
+      vendorReference: true,
       trackingNumbers: true,
     },
     orderBy: { id: "asc" },
@@ -148,7 +150,7 @@ export async function checkProblemShipmentsByAwb(
               kind: "eushipments_cancelled_at_vendor",
               severity: "CRITICAL",
               isTask: true,
-              title: `euShipments: shipment ${f.externalId} was deleted in the cabinet (every AWB says canceled/deleted) — send the order again or cancel it in Shopify`,
+              title: `euShipments: shipment ${referenceLabel(f)} was deleted in the cabinet (every AWB says canceled/deleted) — send the order again or cancel it in Shopify`,
               body: `AWB ${f.trackingNumbers.join(", ")}`,
               entityType: "Fulfillment",
               entityId: f.id,
@@ -201,7 +203,7 @@ export async function flagRevivedDeletes(deps: { accountId?: string } = {}) {
       ...(deps.accountId ? { accountId: deps.accountId } : {}),
       events: { some: CONFIRMED_DELETE_EVENT },
     },
-    select: { id: true, accountId: true, orderId: true, externalId: true },
+    select: { id: true, accountId: true, orderId: true, externalId: true, vendorReference: true },
     orderBy: { id: "asc" },
     take: 500,
   });
@@ -218,7 +220,7 @@ export async function flagRevivedDeletes(deps: { accountId?: string } = {}) {
         kind: REVIVED_TASK,
         isTask: true,
         severity: "WARNING",
-        title: `Пратка ${f.externalId}: изтрита в euShipments, но отново се показва в склада — проверете в кабинета и „Складът я е изтрил — потвърди ръчно“`,
+        title: `Пратка ${referenceLabel(f)}: изтрита в euShipments, но отново се показва в склада — проверете в кабинета и „Складът я е изтрил — потвърди ръчно“`,
         body: `An orders-history status put the shipment back after its delete was recorded (${revivedMarker(f.id)}).`,
         entityType: "Order",
         entityId: f.orderId,

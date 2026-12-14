@@ -6,6 +6,8 @@ import { LineChip } from "@/components/ui/LineChip";
 import { Card, PageHeader } from "@/components/ui/PageHeader";
 import { ghostButtonCls, inputCls, labelCls, tdCls, thCls } from "@/components/ui/form";
 import { can } from "@/server/auth/rbac";
+import { vendorReferenceClearOnly, vendorReferenceEditable } from "@/server/eushipments/reference";
+import { ShipmentReference, VendorReferenceControl } from "@/components/ui/VendorReference";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
 import {
   getShipment,
@@ -35,6 +37,7 @@ export default async function ShipmentsPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const ctx = await requireAccountContext();
   const t = await getTranslations("shipmentList");
+  const tr = await getTranslations("vendorReference");
   const format = await getFormatter();
   const rawScope = (await cookies()).get(SCOPE_COOKIE)?.value;
   const scope = isScope(rawScope) ? rawScope : "all";
@@ -196,6 +199,23 @@ export default async function ShipmentsPage({ searchParams }: { searchParams: Pr
               </span>
             )}
           </div>
+          {(() => {
+            const shape = {
+              connectionType: detail.connection.type,
+              status: detail.status,
+              vendorReference: detail.vendorReference,
+            };
+            if (!can(ctx.role, "connections.manage")) return null;
+            if (!vendorReferenceEditable(shape) && !vendorReferenceClearOnly(shape)) return null;
+            return (
+              <VendorReferenceControl
+                fulfillmentId={detail.id}
+                externalId={detail.externalId}
+                vendorReference={detail.vendorReference}
+                clearOnly={vendorReferenceClearOnly(shape)}
+              />
+            );
+          })()}
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
             <dt className="text-muted">{t("detail.order")}</dt>
             <dd className="m-0">
@@ -204,6 +224,17 @@ export default async function ShipmentsPage({ searchParams }: { searchParams: Pr
               </Link>{" "}
               <span className="text-xs text-muted">{t("detail.timeline")}</span>
             </dd>
+            {detail.vendorReference && (
+              <>
+                <dt className="text-muted">{tr("label")}</dt>
+                <dd className="m-0" data-testid="detail-vendor-reference">
+                  <ShipmentReference
+                    externalId={detail.externalId}
+                    vendorReference={detail.vendorReference}
+                  />
+                </dd>
+              </>
+            )}
             {detail.vendorOrderId && (
               <>
                 <dt className="text-muted">{t("detail.vendorId")}</dt>

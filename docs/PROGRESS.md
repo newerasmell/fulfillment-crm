@@ -1012,6 +1012,60 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   code (timeout, HTTP <n>, network, too_large, unexpected_shape; the full message is logged only — a proxy error can
   carry a URL with credentials); an open `fx.ecb_stale` alert is updated in place when the reason changes.
 
+- 2026-12-14 „Номерът в склада е сменен“ (owner approval; BACKLOG P10-08). Someone renamed an order's reference in the
+  euShipments cabinet; orders-history is looked up by reference only, so the shipment stayed ACCEPTED, raised
+  stuck/blocked tasks and missed the delivery. Migration `20261214090000_fulfillment_vendor_reference`: additive only,
+  nullable `Fulfillment.vendorReference` (no default, no backfill) + unique (connectionId, vendorReference) — NULLs
+  repeat freely in Postgres; tests/unit/migrations.test.ts now seeds euShipments Fulfillment rows and checks they
+  survive. Effective reference = `vendorReference ?? externalId` (src/server/eushipments/reference.ts) in: the
+  orders-history batch request and the per-item match by refNum (`pollEuOrders`, new one-shipment `pollEuOrder`), the
+  tracking row's referenceNumber, the "not found" / gone-live / cancelled-at-vendor / delete-unconfirmed task texts
+  (they show „<externalId> · в склада: <ref>“), check-cod-by-order (`pollEuCod`), the delete ctx.referenceNumber of all
+  three cancel paths (`queueEuOrderDeletion`, „Откажи в склада“, reroute → `DELETE /orders-delete/{ref}`, its
+  alreadyDeleted check and read-back), and `pnpm fixtures:record`. Unchanged by design: externalId, every idempotency
+  key (`delete:<externalId>` …), the outbox, create-order and its pre-send orders-history check, FHB. Service
+  `setVendorReference(actor, fulfillmentId, reference, reason?)` (src/server/eushipments/vendor-reference.ts):
+  `connections.manage` (OWNER / ADMIN), company scope, euShipments only (`not_eushipments` for FHB), not CANCELLED /
+  SUBMIT_FAILED, trimmed 1–64 of `[A-Za-z0-9._\-/]`, must differ from the current effective reference, must not equal
+  another shipment's externalId or vendorReference on the connection (advisory lock per connection + the unique
+  index); "" or our own externalId clears it. Audit `eushipments.vendor_reference_set` / `_cleared` with before/after
+  and the reason. The tracking row takes the new reference and its "not found" streak restarts; then the web queues
+  `eushipments.pollOrder` (new stately queue, singleton per shipment; the worker polls only that shipment and does not
+  touch the connection's „orders“ sync row). A delete queued before the change keeps its old reference. UI: order page
+  „Пратки“ (new and classic design) and the /shipments detail show „TST-1 · в склада: X“ and the inline form „Номерът в
+  склада е сменен“ (Номер в склада сега, optional reason, Запази / Върни <externalId>) for OWNER / ADMIN; /shipments
+  search also finds the warehouse reference. Tests: src/server/eushipments/vendor-reference.test.ts.
+  Audit fixes (same day): a reference cannot be changed while a cancel at the warehouse is on its way or UNCERTAIN
+  (outbox PENDING / PAUSED / AWAITING_CONFIRMATION / HELD / SENDING / UNCERTAIN → `cancel_in_flight`), and
+  confirmDeleteByNotFound also requires the delete's ctx.referenceNumber to equal the current effective reference;
+  editable only for ACCEPTED or later (QUEUED, SUBMITTING, SUBMIT_FAILED, UNKNOWN, CANCELLED … refused, service and UI);
+  setVendorReference takes the shipment's poller lock (`eushipments:fulfillment:<id>`) and the poller applies an
+  answer / writes the tracking row only while the effective reference still equals the one it asked for
+  (`applyOrderHistory(…, { expectRef })` → `stale`); the "not found" streak counts only for the same tracked
+  reference; the one-shipment poll only applies found answers (never a streak, a delete confirmation or a task);
+  a reference two shipments of a connection are known by is not polled and opens one CRITICAL task
+  `eushipments_reference_clash`; create-order blocks a reference that is another shipment's vendorReference
+  (`reference_taken`) and reshipReference treats those as used. Remaining race (accepted): a create-order queued at
+  the same moment a person records that very reference elsewhere — the clash task catches it at the next poll.
+  Task texts of awb-check, the submit-failed task and the refused-cancel task also use „<externalId> · в склада: …“.
+  Re-audit fixes (same day): setVendorReference also takes the Order row lock (after its two advisory keys, before
+  the cancel_in_flight check), and every cancel path reads the reference and queues the delete under that same lock —
+  queueEuOrderDeletion now reads + enqueues in one transaction (enqueueOutboundInTx, retried once on a unique
+  violation), „Откажи в склада“ and the reroute already re-read the shipment under it — so a delete always carries
+  the reference current when it is queued. Clearing works in any status (setting still needs ACCEPTED or later); the
+  order page and /shipments show a clear-only „Върни <externalId>“ for a recorded reference on a shipment that is no
+  longer editable (e.g. CANCELLED). CANCELLED / SUBMIT_FAILED shipments are ignored by the poller's clash check and
+  by create-order (preflight and the in-transaction re-check), so a cancelled shipment's reference never blocks; the
+  clash task says what to do („Номерът в склада е сменен“ → „Върни …“ or a new reference on the wrong shipment).
+  Create-order re-checks `vendorReference = reference` inside its transaction under the connection's
+  `eushipments:vendor-reference:<connectionId>` key (the key setVendorReference holds while it checks our
+  externalIds), so the earlier "accepted race" is closed. Cost: creates of one connection now serialise on that key
+  for the length of their (short, vendor-call-free) transaction. confirmDeleteByNotFound falls back to externalId only
+  when the request's ctx.referenceNumber is missing or not a non-empty string. Cost of the poller's track(): every
+  tracking write is now its own short transaction (advisory lock + one read + the upsert) instead of a bare upsert —
+  about two extra round trips per polled shipment (≤ 5000 per connection per run); acceptable at the 15-minute cadence,
+  revisit (e.g. one lock + batched check per orders-history batch) if polling time grows.
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —
