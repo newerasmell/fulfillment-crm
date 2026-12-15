@@ -82,11 +82,27 @@ export function LinkManual({
                   start(async () => {
                     if (!window.confirm(t("confirm", { number: o.number }))) return;
                     setError(null);
+                    let replace = false;
                     let r = await linkManualToShopifyOrderAction(manualOrderId, o.id);
+                    const statusOf = (p: { shipments: { reference: string; rawStatus: string | null }[] }) =>
+                      p.shipments
+                        .map((s) => (s.rawStatus ? `${s.reference}: ${s.rawStatus}` : s.reference))
+                        .join("; ");
+                    // The order's parcel is in trouble („Проблем“): replaced only when the person confirms it.
+                    if ("error" in r && r.error === "order_has_problem_shipment" && r.problem) {
+                      if (!window.confirm(t("replaceProblem", { status: statusOf(r.problem) }))) return;
+                      replace = true;
+                      r = await linkManualToShopifyOrderAction(manualOrderId, o.id, false, true);
+                    }
                     // Different cash on delivery: attached only when the person confirms it (a task follows).
                     if ("error" in r && r.error === "cod_differs" && r.cod) {
                       if (!window.confirm(t("codDiffers", r.cod))) return;
-                      r = await linkManualToShopifyOrderAction(manualOrderId, o.id, true);
+                      r = await linkManualToShopifyOrderAction(manualOrderId, o.id, true, replace);
+                    }
+                    // Not a final problem yet (it may still reach the customer): said, never asked.
+                    if ("error" in r && r.error === "problem_not_final" && r.problem) {
+                      setError(t("errors.problem_not_final", { status: statusOf(r.problem) }));
+                      return;
                     }
                     if ("error" in r) {
                       setError(t.has(`errors.${r.error}`) ? t(`errors.${r.error}`) : t("errors.other"));

@@ -774,9 +774,12 @@
         "manual_write_pending": "A warehouse request for this manual shipment (cancel, reroute) is not finished yet — wait.",
         "order_cancelled_in_shopify": "The order is cancelled in Shopify.",
         "cod_differs": "The cash on delivery differs — the attachment was not confirmed.",
-        "order_closed_in_crm": "The order is „Cancelled“ or „Fulfilled outside the CRM“ — no shipment can be attached to it. Add the tracking in Shopify by hand if the customer receives it."
+        "order_closed_in_crm": "The order is „Cancelled“ or „Fulfilled outside the CRM“ — no shipment can be attached to it. Add the tracking in Shopify by hand if the customer receives it.",
+        "order_has_problem_shipment": "The order's shipment is in „Exception“ — the attachment (replacement) was not confirmed.",
+        "problem_not_final": "The shipment is in „Exception“ but not final yet ({status}) — it may still reach the customer. Wait for a final status."
       },
-      "codDiffers": "The cash on delivery differs: the parcel collects {sent} {sentCurrency}, the order expects {expected} {expectedCurrency}. Attach anyway? (a task to check it opens)"
+      "codDiffers": "The cash on delivery differs: the parcel collects {sent} {sentCurrency}, the order expects {expected} {expectedCurrency}. Attach anyway? (a task to check it opens)",
+      "replaceProblem": "The order's shipment is in „Exception“ ({status}). Replace it with this manual shipment? The old shipment will be marked as replaced and no longer tracked."
     },
     "confirmDeleted": {
       "button": "The warehouse deleted it — confirm by hand",
@@ -2098,7 +2101,8 @@
       "title": "Shipments",
       "none": "No shipment yet.",
       "external": "Number",
-      "raw": "Warehouse status"
+      "raw": "Warehouse status",
+      "replacedBy": "Replaced by manual"
     },
     "reroute": {
       "open": "Reroute to another warehouse",

@@ -1066,6 +1066,45 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   about two extra round trips per polled shipment (≤ 5000 per connection per run); acceptable at the 15-minute cadence,
   revisit (e.g. one lock + batched check per orders-history batch) if polling time grows.
 
+- 2026-12-15 „Прикачи към поръчка от Shopify“ replaces a parcel in „Проблем“ (owner report; BACKLOG P10-09). An
+  euShipments parcel ended „Damaged shipment“ (EXCEPTION) after leaving the warehouse (no restart, no warehouse
+  cancel); a replacement went out as a manual order and attaching it was refused (`order_has_shipment`). Now
+  `linkManualToShopifyOrder` attaches when the Shopify order's ONLY live shipments are EXCEPTION with a FINAL euShipments
+  status (its rawStatus resolved against the account's EushipmentsStatusMapping table like the poller: confirmed,
+  category EXCEPTION, final — Lost, Damaged, Destroyed, Rejected by courier, Claim opened, Compensation paid; „Under
+  investigation“, „Underaudit“, „Search cancelled“, „COD Blocked by Authorities“, unknown texts and every non-euShipments
+  EXCEPTION → `problem_not_final`, shown with its status, never asked), only for OWNER / ADMIN
+  (`orders.cancelShipment`, checked in the transaction; an OPERATOR gets „Нямате право.“), after a confirmation:
+  first `order_has_problem_shipment` (detail: reference + warehouse status), the UI confirms
+  (`orders.linkManual.replaceProblem`) and resends `replaceProblemShipment: true` (same pattern as acknowledgeCod; both
+  can follow each other). Any other live status still refuses (`order_has_shipment`), as do an open outbox write of the
+  order's shipments and an open reroute (CANCEL_QUEUED / UNCERTAIN) of the problem shipment (`order_write_pending`).
+  Locks: labels + euShipments keys of the manual AND the problem shipments (all labels keys sorted, then all
+  euShipments keys sorted), then the Order rows; a shipment that turned EXCEPTION after the keys were taken refuses. In
+  one transaction: each EXCEPTION shipment → CANCELLED (rawStatus kept) BEFORE the manual shipment moves
+  (crm_fulfillment_one_active), a FulfillmentEvent `manual.link.replaced` (payload manual order id / number) marks it,
+  its eushipmentsTracking row stops polling, the order goes EXCEPTION → the manual shipment's status (`manual_link`,
+  strict — the rule already allowed it), its `eushipments_exception` task closes with the other answered tasks (note
+  „… (replaces <ref>)“); audit `manual.link` after has `replacedFulfillmentIds`. No migration, no enum change.
+  Readers: CANCELLED is outside euShipments POLLED_STATUSES, the GONE_NOT_FOUND re-poll needs that exact rawStatus,
+  awb-check / flagRevivedDeletes / the label tracker look at live statuses only; FHB applies views to every known
+  shipment, so `isSupersededShipment` / `isRerouteOwnedShipment` (pipeline) now also return true for the marker — FHB
+  apply, euShipments applyOrderHistory, followShipment, delete confirmations / refusals never reactivate it, move the
+  order or open the „closed shipment active“ task. Post-commit: `settleAfterWarehouseCancel` (cases, Shopify cancels,
+  order tasks; never throws). Shopify: deliberately NOT cancelled — cancelStillDue refuses while another shipment of
+  the order is live and the cancel is only for warehouse-proven deletes; the manual shipment's FULFIL adopts the old
+  Shopify fulfillment (same lines) and its TRACKING row puts the new number on it (existing adoption path), so the
+  order never shows unfulfilled in Shopify and no second fulfillment is created; the old FULFIL gets the usual orphan
+  task, closed by the adoption. Order page „Пратки“ (new + classic): „Заменена с ръчна <номер>“ from the marker.
+  Not followed after the replacement (accepted): a parcel replaced while „Claim opened“ — the one final EXCEPTION the
+  status map keeps polling (stopsPolling) until „Compensation paid“ — is no longer polled, because the poller asks only
+  POLLED_STATUSES (CANCELLED excluded; the GONE_NOT_FOUND re-poll needs that exact rawStatus), whatever its tracking
+  row's stopPolling says. The compensation is then checked in the euShipments cabinet by hand.
+  The „Заменена с ръчна“ marker is read with its own query (the timeline's events stop at 200).
+  Tests: src/server/labels/link.test.ts (refuse / confirm / not final / OPERATOR / race after the pre-read / guards /
+  cross-account / duplicate submit / readers / adoption end to end with mocked Shopify: FULFIL SENT with the old gid,
+  `adopted_from_cancelled_shipment`, no fulfillmentCreate, TRACKING row with the new number, orphan task closed).
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —
