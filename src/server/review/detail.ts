@@ -8,7 +8,7 @@ import { previewVendorPayload, type Finding } from "@/server/checks";
 import { companyFilter, type CompanyScope } from "@/server/companies";
 import { accountDb } from "@/server/db/client";
 import { getOrder } from "@/server/orders";
-import { nextSteps, storedFingerprint } from "@/server/pipeline";
+import { nextSteps, REPLACED_BY_MANUAL_SOURCE, storedFingerprint } from "@/server/pipeline";
 import { STOCK_CONNECTION_TYPES, type RoutingDecision } from "@/server/routing";
 import type { ScopedActor } from "@/server/stores";
 import { editorValues, mergeDiff, parseDiff, type FieldChange } from "./diff";
@@ -144,6 +144,17 @@ export async function getOrderReview(actor: ScopedActor, orderId: string) {
       listReasonCodes(actor.accountId),
     ]);
 
+  // „Заменена с ръчна …“ markers (labels/link.ts), read on their own: the timeline's events are capped at 200.
+  const replacedMarkers = fulfillments.some((f) => f.status === "CANCELLED")
+    ? await db.fulfillmentEvent.findMany({
+        where: {
+          fulfillmentId: { in: fulfillments.filter((f) => f.status === "CANCELLED").map((f) => f.id) },
+          source: REPLACED_BY_MANUAL_SOURCE,
+        },
+        select: { fulfillmentId: true, payload: true },
+      })
+    : [];
+
   // The exact body the routed warehouse would get (DESIGN principle 4), while nothing has been sent yet.
   const payloadConnection =
     check?.connectionId && PAYLOAD_PREVIEW_STATUSES.includes(order.status)
@@ -268,6 +279,7 @@ export async function getOrderReview(actor: ScopedActor, orderId: string) {
       status: f.status,
       rawStatus: f.rawStatus,
       trackingNumbers: f.trackingNumbers,
+      replacedBy: replacedByOf(replacedMarkers.find((m) => m.fulfillmentId === f.id)?.payload),
     })),
     timeline,
     session: session.length
@@ -442,4 +454,12 @@ export async function listReviews(ctx: ListCtx, f: ReviewFilters) {
     avgTimeMs: avg._avg.timeSpentMs,
     reviewers: reviewers.map((m) => ({ id: m.userId, label: m.user.name ?? m.user.email })),
   };
+}
+
+/** „Заменена с ръчна …“: the manual order whose shipment replaced this parcel in trouble (labels/link.ts marker). */
+function replacedByOf(payload: unknown) {
+  const p = (payload ?? null) as { manualOrderId?: unknown; manualNumber?: unknown } | null;
+  return p && typeof p.manualOrderId === "string" && typeof p.manualNumber === "string"
+    ? { orderId: p.manualOrderId, number: p.manualNumber }
+    : null;
 }

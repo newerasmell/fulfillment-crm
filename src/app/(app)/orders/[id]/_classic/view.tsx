@@ -696,6 +696,14 @@ export async function ClassicOrderView({
                     <WarehouseChip type={f.connectionType} name={f.connection} />
                     <ShipmentReference externalId={f.externalId} vendorReference={f.vendorReference} />
                     <StatusChip status={f.status} />
+                    {f.replacedBy && (
+                      <span className="text-xs" data-testid="shipment-replaced">
+                        {o("shipments.replacedBy")}{" "}
+                        <Link href={`/orders/${f.replacedBy.orderId}`} className="font-semibold underline">
+                          {f.replacedBy.number}
+                        </Link>
+                      </span>
+                    )}
                     {f.rawStatus && (
                       <span className="text-xs text-muted">
                         {o("shipments.raw")}: {f.rawStatus}

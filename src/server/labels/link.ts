@@ -4,7 +4,11 @@ import { recordAudit } from "@/server/audit";
 import { assertCan } from "@/server/auth/rbac";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
 import { INACTIVE_SHIPMENT } from "@/server/override/guards";
-import { transition } from "@/server/pipeline";
+import { resolveStatus } from "@/integrations/eushipments/status-map";
+import { referenceLabel } from "@/server/eushipments/reference";
+import { loadStatusTable } from "@/server/eushipments/statuses";
+import { settleAfterWarehouseCancel } from "@/server/override/settle-after-cancel";
+import { REPLACED_BY_MANUAL_SOURCE, transition } from "@/server/pipeline";
 import type { ScopedActor } from "@/server/stores";
 
 /**
@@ -14,6 +18,15 @@ import type { ScopedActor } from "@/server/stores";
  * tracking (the customer gets the updates), the order's open tasks close and it leaves „С грешки“ — and the manual
  * order record is closed (CANCELLED, "attached to …"). Never a second shipment: refused while the Shopify order has a
  * live shipment or a warehouse write on its way.
+ *
+ * A parcel in trouble being replaced (owner report 2026-12-15: euShipments "Damaged shipment", EXCEPTION, already left
+ * the warehouse — no restart, no warehouse cancel): when the Shopify order's ONLY live shipments are EXCEPTION, it is
+ * attached after an explicit confirmation (`replaceProblemShipment`; without it `order_has_problem_shipment`) by an
+ * OWNER / ADMIN (orders.cancelShipment), and only for a FINAL euShipments problem status (else `problem_not_final`). Those
+ * shipments are CANCELLED in the same transaction (their warehouse status kept, a `manual.link.replaced` event marks
+ * them: pipeline isReplacedByManualShipment — never reactivated or followed again), their exception tasks close, and
+ * the order follows the manual shipment. Shopify: the manual shipment's FULFIL adopts the old Shopify fulfillment and
+ * its TRACKING row puts the new number on it (fulfill/writeback.ts) — no second fulfillment, no cancel in between.
  */
 
 /** Outbox states of a write still on its way or unknown (a shipment may exist or come). */
@@ -33,6 +46,17 @@ const ANSWERED_TASKS = [
 ] as const;
 /** Shipment statuses the Shopify order may take over (a parcel in trouble is not attached). */
 const SHIPPING = ["ACCEPTED", "PROCESSING", "SHIPPED", "DELIVERED"] as const;
+/** The only live status of the Shopify order's own shipment that an attached manual shipment may replace. */
+const PROBLEM = "EXCEPTION";
+/** Reroutes of a shipment still under way or unknown (its cancel may yet land at the warehouse). */
+const OPEN_REROUTE = ["CANCEL_QUEUED", "UNCERTAIN"] as const;
+/** The problem shipment's tasks the replacement answers (euShipments EXCEPTION; FHB STORNO → EXCEPTION). */
+const OLD_SHIPMENT_TASKS = [
+  "fhb_order_rejected",
+  "fhb_order_cancelled_in_zoe",
+  "eushipments_submit_failed",
+  "eushipments_exception",
+] as const;
 /** Shopify accepts tracking for the usual write-back only this long after shipping (fulfill/writeback.ts). */
 const WRITE_BACK_DAYS = 14;
 
@@ -66,7 +90,13 @@ function scope(actor: ScopedActor) {
 
 export async function linkManualToShopifyOrder(
   actor: ScopedActor,
-  input: { manualOrderId: string; shopifyOrderId: string; acknowledgeCod?: boolean },
+  input: {
+    manualOrderId: string;
+    shopifyOrderId: string;
+    acknowledgeCod?: boolean;
+    /** Confirmed: the Shopify order's EXCEPTION shipment(s) are replaced (CANCELLED) by this manual shipment. */
+    replaceProblemShipment?: boolean;
+  },
   now: Date = new Date(),
 ) {
   assertCan(actor.role, "orders.fulfill");
@@ -90,8 +120,17 @@ export async function linkManualToShopifyOrder(
       null;
     if (!fid) throw new DomainError("manual_not_shipped");
     const pre = { fulfillmentId: fid };
-    await lockKey(`labels:fulfillment:${pre.fulfillmentId}`);
-    await lockKey(`eushipments:fulfillment:${pre.fulfillmentId}`);
+    // The Shopify order's parcels in trouble this shipment may replace: their keys too (every labels key, then every
+    // euShipments key, each sorted), so no poller or label worker changes them while they are replaced.
+    const problemPre = (
+      await tx.fulfillment.findMany({
+        where: { orderId: input.shopifyOrderId, status: PROBLEM, id: { not: fid } },
+        select: { id: true },
+      })
+    ).map((x) => x.id);
+    const keyed = [pre.fulfillmentId, ...problemPre].sort();
+    for (const id of keyed) await lockKey(`labels:fulfillment:${id}`);
+    for (const id of keyed) await lockKey(`eushipments:fulfillment:${id}`);
     for (const id of [input.shopifyOrderId, input.manualOrderId].sort()) await lockForUpdate("Order", id);
     const manual = await tx.order.findFirst({
       where: { id: input.manualOrderId, source: "MANUAL", ...scope(actor) },
@@ -147,11 +186,46 @@ export async function linkManualToShopifyOrder(
     // Cancelled in the CRM is final (the pipeline never reopens it): attach nothing to it.
     if (order.status === "CANCELLED" || order.status === "FULFILLED_EXTERNALLY")
       throw new DomainError("order_closed_in_crm");
-    // Never two shipments: no live shipment and no warehouse write on its way for the Shopify order.
-    const live = await tx.fulfillment.count({
+    // Never two shipments: no live shipment and no warehouse write on its way for the Shopify order — except a parcel
+    // in trouble (EXCEPTION) that this shipment replaces (confirmed below).
+    const live = await tx.fulfillment.findMany({
       where: { orderId: order.id, status: { notIn: [...INACTIVE_SHIPMENT] } },
+      select: {
+        id: true,
+        status: true,
+        rawStatus: true,
+        externalId: true,
+        vendorReference: true,
+        connection: { select: { type: true } },
+      },
+      orderBy: { createdAt: "asc" },
     });
-    if (live) throw new DomainError("order_has_shipment");
+    // Any other live status (or one that turned EXCEPTION after the keys above were taken): refused.
+    if (live.some((x) => x.status !== PROBLEM || !keyed.includes(x.id)))
+      throw new DomainError("order_has_shipment");
+    const problem = live;
+    const problemDetail = () => ({
+      shipments: problem.map((x) => ({
+        reference: referenceLabel(x).slice(0, 120),
+        rawStatus: (x.rawStatus ?? "").slice(0, 120) || null,
+      })),
+    });
+    if (problem.length) {
+      // Replacing (cancelling) a shipment in the CRM: the same right as cancelling one (OWNER / ADMIN).
+      assertCan(actor.role, "orders.cancelShipment");
+      // Only a final problem (Lost, Damaged, Destroyed, Rejected by courier, Claim opened, Compensation paid): a parcel
+      // "Under investigation", "Underaudit", … may still reach the customer and must stay followed. Only euShipments
+      // tells final problems apart; any other warehouse's EXCEPTION is not replaced.
+      // The account's euShipments status table, as the poller resolves texts (loaded only here: a plain attach never
+      // seeds it).
+      const statusTable = await loadStatusTable(actor.accountId);
+      const final = problem.every((x) => {
+        if (x.connection.type !== "EUSHIPMENTS" || !x.rawStatus) return false;
+        const rule = resolveStatus(x.rawStatus, statusTable);
+        return rule.matched && rule.category === PROBLEM && rule.final;
+      });
+      if (!final) throw Object.assign(new DomainError("problem_not_final"), { detail: problemDetail() });
+    }
     const pending = await tx.outboundRequest.count({
       where: { fulfillment: { orderId: order.id }, status: { in: [...OPEN_WRITE] } },
     });
@@ -160,6 +234,13 @@ export async function linkManualToShopifyOrder(
       where: { orderId: order.id, status: { in: ["SENDING", "UNCERTAIN"] } },
     });
     if (shopifyOpen) throw new DomainError("order_write_pending");
+    // A reroute of the parcel in trouble still under way (its cancel may yet land): it decides first.
+    if (problem.length) {
+      const reroutes = await tx.orderReroute.count({
+        where: { fromFulfillmentId: { in: problem.map((x) => x.id) }, status: { in: [...OPEN_REROUTE] } },
+      });
+      if (reroutes) throw new DomainError("order_write_pending");
+    }
 
     // The shipment's lines move to the Shopify order's lines by product and must cover the whole order (a partial
     // parcel would leave items unsent with the order shown as shipped); a label parcel (no lines) covers it all.
@@ -183,6 +264,10 @@ export async function linkManualToShopifyOrder(
       if ([...remaining.values()].some((q) => q > 0)) throw new DomainError("lines_do_not_match");
     } else for (const l of order.lines) moved.set(l.id, l.quantity);
 
+    // Replacing a parcel in trouble only when the person confirmed it (the UI asks, then sends the flag).
+    if (problem.length && !input.replaceProblemShipment)
+      throw Object.assign(new DomainError("order_has_problem_shipment"), { detail: problemDetail() });
+
     // Cash on delivery: what the parcel collects vs what the Shopify order expects (in the parcel's currency).
     const sentCod =
       manual.paymentMethod === "COD" ? collectableCod(Number(manual.codAmount ?? 0), manual.currency) : 0;
@@ -202,6 +287,38 @@ export async function linkManualToShopifyOrder(
           expected: expectedCod,
           expectedCurrency: orderCurrency,
         },
+      });
+
+    // The parcel in trouble is replaced BEFORE the manual shipment moves (crm_fulfillment_one_active: one live shipment
+    // per order). CANCELLED with its warehouse status kept; the marker event keeps every reader off it for good.
+    for (const p of problem) {
+      const res = await tx.fulfillment.updateMany({
+        where: { id: p.id, orderId: order.id, status: PROBLEM },
+        data: { status: "CANCELLED" },
+      });
+      if (res.count !== 1) throw new DomainError("order_has_shipment");
+      await tx.fulfillmentEvent.create({
+        data: {
+          accountId: actor.accountId,
+          fulfillmentId: p.id,
+          occurredAt: now,
+          source: REPLACED_BY_MANUAL_SOURCE,
+          rawStatus: p.rawStatus,
+          status: "CANCELLED",
+          payload: {
+            event: "replaced_by_manual",
+            manualOrderId: manual.id,
+            manualNumber: manual.number,
+            manualFulfillmentId: f.id,
+            userId: actor.userId,
+          },
+        },
+      });
+    }
+    if (problem.length)
+      await tx.eushipmentsTracking.updateMany({
+        where: { fulfillmentId: { in: problem.map((x) => x.id) } },
+        data: { stopPolling: true },
       });
 
     await transition(tx, {
@@ -263,12 +380,14 @@ export async function linkManualToShopifyOrder(
             status: { not: "RESOLVED" },
             entityType: "Fulfillment",
             entityId: { in: oldShipments.map((x) => x.id) },
-            kind: { in: ["fhb_order_rejected", "fhb_order_cancelled_in_zoe", "eushipments_submit_failed"] },
+            kind: { in: [...OLD_SHIPMENT_TASKS] },
           },
           select: { id: true },
         })),
       );
-    const note = `Attached manual shipment ${manual.number}`;
+    const note = problem.length
+      ? `Attached manual shipment ${manual.number} (replaces ${problem.map((x) => referenceLabel(x)).join(", ")})`
+      : `Attached manual shipment ${manual.number}`;
     for (const a of open) {
       const res = await tx.alert.updateMany({
         where: { id: a.id, status: { not: "RESOLVED" } },
@@ -311,6 +430,7 @@ export async function linkManualToShopifyOrder(
       fulfillmentId: f.id,
       closedTasks: open.length,
       codDiffers,
+      replacedFulfillmentIds: problem.map((x) => x.id),
     };
   });
   await recordAudit({
@@ -323,10 +443,16 @@ export async function linkManualToShopifyOrder(
       manualOrderId: result.manualOrderId,
       fulfillmentId: result.fulfillmentId,
       codDiffers: result.codDiffers,
+      replacedFulfillmentIds: result.replacedFulfillmentIds,
     },
     ip: actor.ip ?? null,
     userAgent: actor.userAgent ?? null,
   });
+  // A parcel in trouble was replaced: the order's warehouse case and the tasks whose cause is gone settle now, as after
+  // a confirmed warehouse cancel (never throws). Its Shopify fulfillment is not cancelled while the manual shipment is
+  // live (writeback cancelStillDue): the manual shipment's FULFIL adopts it and TRACKING writes the new number.
+  if (result.replacedFulfillmentIds.length)
+    await settleAfterWarehouseCancel(actor.accountId, result.orderId, "manual.link");
   return result;
 }
 

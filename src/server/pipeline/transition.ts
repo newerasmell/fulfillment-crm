@@ -388,14 +388,35 @@ export async function followShipment(
 /**
  * A shipment that a confirmed reroute replaced (P4-09): the old warehouse confirmed its cancellation and the order
  * moved on to another warehouse. Late vendor statuses of it are recorded on the shipment's timeline only — they
- * never reactivate it and never move the order (which now follows its new shipment).
+ * never reactivate it and never move the order (which now follows its new shipment). The same for a parcel in trouble
+ * replaced by an attached manual shipment (isReplacedByManualShipment).
  */
 export async function isSupersededShipment(tx: Tx, fulfillmentId: string) {
   const r = await tx.orderReroute.findFirst({
     where: { fromFulfillmentId: fulfillmentId, status: "DONE" },
     select: { id: true },
   });
-  return !!r;
+  return !!r || (await isReplacedByManualShipment(tx, fulfillmentId));
+}
+
+/**
+ * FulfillmentEvent source of a parcel in trouble (EXCEPTION) that a person replaced by attaching a manual shipment to
+ * its order (labels/link.ts, owner report 2026-12-15). The shipment is CANCELLED with its warehouse status kept; like
+ * a shipment replaced by a confirmed reroute, late vendor statuses never reactivate it and never move the order.
+ */
+export const REPLACED_BY_MANUAL_SOURCE = "manual.link.replaced";
+
+/** A shipment replaced by an attached manual shipment (its marker event, written in the attaching transaction). */
+export async function isReplacedByManualShipment(tx: Tx, fulfillmentId: string) {
+  const n = await tx.fulfillment.count({
+    // Only a CANCELLED shipment can be replaced (one primary-key lookup; the marker is looked for only then).
+    where: {
+      id: fulfillmentId,
+      status: "CANCELLED",
+      events: { some: { source: REPLACED_BY_MANUAL_SOURCE } },
+    },
+  });
+  return n > 0;
 }
 
 /**
@@ -404,13 +425,14 @@ export async function isSupersededShipment(tx: Tx, fulfillmentId: string) {
  * deleted/cancelled (euShipments "Deleted" → CANCELLED); following that would strand the order in CANCELLED, which
  * the reroute can no longer move to APPROVED. The shipment row still records the vendor status; only the order
  * waits for the reroute's outcome (DONE → APPROVED; REFUSED → it catches up with the shipment's status).
+ * A shipment replaced by an attached manual shipment counts too: the order follows the manual shipment only.
  */
 export async function isRerouteOwnedShipment(tx: Tx, fulfillmentId: string) {
   const r = await tx.orderReroute.findFirst({
     where: { fromFulfillmentId: fulfillmentId, status: { in: ["CANCEL_QUEUED", "DONE"] } },
     select: { id: true },
   });
-  return !!r;
+  return !!r || (await isReplacedByManualShipment(tx, fulfillmentId));
 }
 
 /** Timeline of one order, oldest first (P4-04 order detail). */

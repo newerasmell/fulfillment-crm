@@ -323,11 +323,14 @@ export async function linkManualToShopifyOrderAction(
   manualOrderId: string,
   shopifyOrderId: string,
   acknowledgeCod = false,
+  /** Confirmed: the Shopify order's parcel in trouble (EXCEPTION) is replaced by this manual shipment. */
+  replaceProblemShipment = false,
 ): Promise<
   | { ok: true; orderId: string; orderNumber: string }
   | {
       error: string;
       cod?: { sent: number; sentCurrency: string; expected: number; expectedCurrency: string };
+      problem?: { shipments: { reference: string; rawStatus: string | null }[] };
     }
 > {
   const ctx = await requireAccountContext();
@@ -340,6 +343,7 @@ export async function linkManualToShopifyOrderAction(
       manualOrderId: a.data,
       shopifyOrderId: b.data,
       acknowledgeCod: acknowledgeCod === true,
+      replaceProblemShipment: replaceProblemShipment === true,
     });
     revalidatePath(`/orders/${r.orderId}`);
     revalidatePath(`/orders/${r.manualOrderId}`);
@@ -347,13 +351,13 @@ export async function linkManualToShopifyOrderAction(
     return { ok: true, orderId: r.orderId, orderNumber: r.orderNumber };
   } catch (err) {
     if (err instanceof ForbiddenError) return { error: "forbidden" };
-    if (err instanceof DomainError)
-      return {
-        error: err.code,
-        ...((err as DomainError & { detail?: unknown }).detail
-          ? { cod: (err as DomainError & { detail: never }).detail }
-          : {}),
-      };
+    if (err instanceof DomainError) {
+      const detail = (err as DomainError & { detail?: never }).detail;
+      if (!detail) return { error: err.code };
+      return err.code === "order_has_problem_shipment" || err.code === "problem_not_final"
+        ? { error: err.code, problem: detail }
+        : { error: err.code, cod: detail };
+    }
     throw err;
   }
 }
