@@ -6,7 +6,7 @@ import { syncWarehouseCases } from "@/server/warehouse-cases/cases";
 /**
  * After a warehouse cancel was confirmed and committed (by euShipments' answer, the AWB check or a person): the
  * order's „Блокирани в склад“ case and its tasks whose cause is gone are settled at once (owner report 2026-11-25),
- * not at the next 10-minute sweep. History stays: case rows keep their outcome, closed tasks their note.
+ * not at the next 30-minute sweep. History stays: case rows keep their outcome, closed tasks their note.
  * Never throws.
  */
 export async function settleAfterWarehouseCancel(accountId: string, orderId: string, source: string) {

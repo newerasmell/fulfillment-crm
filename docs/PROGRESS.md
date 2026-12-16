@@ -1065,6 +1065,9 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   tracking write is now its own short transaction (advisory lock + one read + the upsert) instead of a bare upsert —
   about two extra round trips per polled shipment (≤ 5000 per connection per run); acceptable at the 15-minute cadence,
   revisit (e.g. one lock + batched check per orders-history batch) if polling time grows.
+- 2026-12-15 P10-08 follow-up (owner report): after „Номерът в склада е сменен“ the one-shipment poll job now settles
+  at once (src/server/eushipments/settle-after-poll.ts): syncWarehouseCases + settleOrderTasksNow, so a renamed shipment
+  found delivered leaves „Блокирани в склад“ and its tasks close without waiting for the 30-minute sweep. Never throws.
 
 ## Open questions
 See SPEC.md §11.

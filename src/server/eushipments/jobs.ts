@@ -6,6 +6,7 @@ import { scrubText } from "@/lib/scrub";
 import { systemDb } from "@/server/db/client";
 import { QUEUES } from "@/server/jobs/queues";
 import { EuVendorIds } from "./connection";
+import { settleAfterReferencePoll } from "./settle-after-poll";
 import {
   pollEuBookings,
   pollEuCod,
@@ -146,6 +147,8 @@ export async function registerEushipmentsWorkers(boss: PgBoss, opts: { pollingIn
       const data = parseEuJob(EuShipmentJob, job.data, QUEUES.eushipmentsPollOrder.name);
       const info = await pollEuOrder(data.accountId, data.connectionId, data.fulfillmentId);
       logger.info({ connectionId: data.connectionId, info }, "eushipments one-shipment poll done");
+      // The case banner and the order's tasks follow the answer now, not at the next sweep.
+      await settleAfterReferencePoll(data.accountId, data.fulfillmentId);
     }
   });
   await boss.work(QUEUES.eushipmentsAwbCheck.name, opts, async () => {
