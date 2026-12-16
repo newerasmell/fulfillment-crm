@@ -756,7 +756,7 @@
       "search": "Shopify order number",
       "placeholder": "e.g. 1-ABC1234",
       "results": "Orders found",
-      "none": "No order with this number in this company.",
+      "none": "No order with this number in this company or another company of the same product line.",
       "link": "Attach",
       "confirm": "Attach this manual shipment to order {number}? The order will follow this shipment.",
       "done": "Attached to order",
@@ -765,7 +765,7 @@
         "forbidden": "Not allowed.",
         "not_found": "Order not found.",
         "manual_not_shipped": "This manual order has no live shipment yet.",
-        "other_company": "The order belongs to another company.",
+        "other_company": "The order belongs to a company of another product line (or outside your companies).",
         "order_has_shipment": "The order already has a live shipment at a warehouse — cancel it first (otherwise there would be two).",
         "order_write_pending": "A warehouse request for this order is still on its way or unknown — wait or check it.",
         "lines_do_not_match": "The manual shipment's items do not cover the order exactly (product or quantity).",
@@ -779,7 +779,12 @@
         "problem_not_final": "The shipment is in „Exception“ but not final yet ({status}) — it may still reach the customer. Wait for a final status."
       },
       "codDiffers": "The cash on delivery differs: the parcel collects {sent} {sentCurrency}, the order expects {expected} {expectedCurrency}. Attach anyway? (a task to check it opens)",
-      "replaceProblem": "The order's shipment is in „Exception“ ({status}). Replace it with this manual shipment? The old shipment will be marked as replaced and no longer tracked."
+      "replaceProblem": "The order's shipment is in „Exception“ ({status}). Replace it with this manual shipment? The old shipment will be marked as replaced and no longer tracked.",
+      "otherCompany": "company {company}",
+      "attachedHere": "Attached manual shipment",
+      "sentFor": "Manual shipment for this order:",
+      "sentForHint": "attach it from the manual order (\"Attach to a Shopify order\").",
+      "attachedOtherCompany": "Attached to an order of another company"
     },
     "confirmDeleted": {
       "button": "The warehouse deleted it — confirm by hand",

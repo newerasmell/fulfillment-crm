@@ -1108,6 +1108,41 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   cross-account / duplicate submit / readers / adoption end to end with mocked Shopify: FULFIL SENT with the old gid,
   `adopted_from_cancelled_shipment`, no fulfillmentCreate, TRACKING row with the new number, orphan task closed).
 
+- 2026-12-16 Manual shipment of another company of the same line; reverse link; warehouse-reference search (owner /
+  colleague report; BACKLOG P10-10). A Shopify order of company A ended „Damaged shipment“; the colleague sent a manual
+  WAREHOUSE order from company B's warehouse (same product line, offered as "another company's warehouse") and created
+  it under B, typing the Shopify number. (1) „Прикачи към поръчка от Shopify“ searched and linked only within the
+  manual's company. Now search (findShopifyOrdersToLink) and link (linkManualToShopifyOrder) accept a Shopify order of
+  another company of the SAME line (Company.lineId equal and non-null — src/server/labels/same-line.ts) when the actor's
+  scope covers both (both rows are read with the scope: one missing → `not_found`); another line, or companies without a
+  line → `other_company` as before. Every other guard is unchanged (P10-09 problem-shipment rules, COD, lines,
+  permissions, locks). The search lists the own company's orders first and names another company („фирма …“).
+  Number collisions (two companies may both have #1001): another company is looked at only when the manual's own
+  company has no SHOPIFY order with that number — search box (another company's order with a number the own company
+  also has is left out), shopifyOrderLiveFinding (the manual form's „already has a shipment“ warning) and the reverse
+  view below (same-line.ts shopifyNumberCompanies / companiesWithShopifyNumber). Company-keyed effects checked: once
+  attached, the shipment belongs to A's order exactly like a Shopify order of A routed to B's warehouse (normal routing
+  already does this): warehouse cases use `connection.companyId ?? order.companyId` (B), COD board / reports / invoices
+  use the order's company (A — the money is the Shopify order's), stock is per connection; nothing new to handle.
+  (2) The Shopify order page (new + classic, via getOrderReview → `manuals`, labels/link.ts manualsSentFor) shows manual
+  orders sent for it: not cancelled, tag `shopify:<number>` (the tag is the only place the typed number is stored), in
+  its company or a same-line company in the actor's scope that has no Shopify order of its own with that number —
+  „Ръчна пратка за тази поръчка: M… (статус) — прикачете я от ръчната поръчка“ — and attached ones
+  (ManualShipment.fulfillment now on this order) as „Прикачена ръчна пратка M…“. On the manual order, attachedTo takes
+  the actor: attached to an order of a company outside the member's scope → „Прикачена към поръчка на друга фирма“, no
+  number, no link. (3) Warehouse ids are NOT changed (owner priority: never a duplicate shipment): manual shipments keep
+  `M-{number}` (`M-M1001`) — the `M-` prefix is the namespace guard against hand-typed vendor orders, other FHB
+  connections and an FHB read-back adopting a foreign order. Instead the orders list search also matches
+  Fulfillment.externalId / vendorReference (the shipments board and header search already did) for queries of at least
+  3 characters: matching order ids are resolved in a separate query (account- and company-scoped like the list, newest
+  first, capped at 200) and added as `id IN (…)` to the search OR, for the list, the tab counts and prev/next alike, so
+  `M-M1001` finds the order holding that shipment. No migration.
+  Tests: src/server/labels/link-cross-company.test.ts (same-line search + link incl. the P10-09 replace path and the
+  OPERATOR refusal, out-of-scope attachedTo for a B-only member, scope missing either company, another line / no line /
+  another group, noise not shown, both companies with the same number → no cross match in search / reverse view /
+  form warning, live-shipment warning cross-company, list search by externalId and vendorReference); link.test.ts
+  attachedTo now takes the actor.
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —

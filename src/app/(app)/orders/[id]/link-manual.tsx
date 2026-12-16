@@ -73,6 +73,9 @@ export function LinkManual({
               <span>
                 <span className="font-mono font-semibold">{o.number}</span> · {o.customerName ?? "—"} ·{" "}
                 <span className="text-muted">{tStatus(o.status)}</span>
+                {o.otherCompany && (
+                  <span className="text-muted"> · {t("otherCompany", { company: o.otherCompany })}</span>
+                )}
               </span>
               <button
                 type="button"

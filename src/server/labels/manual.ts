@@ -36,6 +36,7 @@ import {
   type StockCheck,
 } from "@/server/routing";
 import type { ScopedActor } from "@/server/stores";
+import { shopifyNumberCompanies } from "./same-line";
 import { joySettingsOf } from "./connection";
 import { LABEL_KINDS, type LabelKind } from "./pipeline-guard";
 
@@ -246,7 +247,7 @@ const SHIPPED_STATUSES = new Set([
  * were already sent for it (two people answering the same complaint). Used by preview and create alike.
  */
 async function replacementFindings(db: Tx, actor: ScopedActor, v: Parsed): Promise<Finding[]> {
-  const live = await shopifyOrderLiveFinding(db, v);
+  const live = await shopifyOrderLiveFinding(db, actor, v);
   if (!v.replacement) return live;
   const src = await db.order.findUnique({
     where: { id: v.replacement.sourceOrderId },
@@ -289,13 +290,17 @@ async function replacementFindings(db: Tx, actor: ScopedActor, v: Parsed): Promi
 /**
  * The Shopify order typed (or picked) on a manual parcel still has a shipment at a warehouse, or a write on its way:
  * a manual parcel on top would send it twice. Soft — a person confirms (e.g. the warehouse deleted it in its cabinet).
+ * Looked up in the manual's company, and — only when that company has no Shopify order with the number — in the other
+ * companies of its product line in the actor's scope (owner report 2026-12-16; same-line.ts shopifyNumberCompanies).
  */
-async function shopifyOrderLiveFinding(db: Tx, v: Parsed): Promise<Finding[]> {
+async function shopifyOrderLiveFinding(db: Tx, actor: ScopedActor, v: Parsed): Promise<Finding[]> {
   if (!v.shopifyOrderNumber) return [];
   const n = v.shopifyOrderNumber;
+  const companies = await shopifyNumberCompanies(db, v.companyId, n, actor.companyScope);
+  if (!companies.length) return [];
   const orders = await db.order.findMany({
     where: {
-      companyId: v.companyId,
+      companyId: { in: companies },
       source: "SHOPIFY",
       OR: [
         { number: { equals: n, mode: "insensitive" } },

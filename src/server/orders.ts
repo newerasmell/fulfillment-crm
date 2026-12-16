@@ -45,8 +45,35 @@ export interface OrderFilters {
 
 export const ORDERS_PAGE_SIZE = 50;
 
-function baseWhere(ctx: Ctx, f: Omit<OrderFilters, "tab" | "page">): Prisma.OrderWhereInput {
+/** Matched by the warehouse reference: at least 3 characters, resolved apart and capped (scoped like the list). */
+const REF_SEARCH_MIN = 3;
+const REF_SEARCH_CAP = 200;
+/**
+ * Orders whose shipment has this warehouse reference (e.g. `M-M1001`). Capped on purpose: a very common fragment
+ * returns the newest matches only — a longer term narrows it. vendorReference has no trigram index (only rare rows set
+ * it); add one if list searches get slow.
+ */
+async function referenceOrderIds(ctx: Ctx, q: string | undefined): Promise<string[]> {
+  const t = q?.trim() ?? "";
+  if (t.length < REF_SEARCH_MIN) return [];
+  const rows = await accountDb(ctx.accountId).fulfillment.findMany({
+    where: {
+      order: companyFilter(ctx),
+      OR: [
+        { externalId: { contains: t, mode: "insensitive" } },
+        { vendorReference: { contains: t, mode: "insensitive" } },
+      ],
+    },
+    select: { orderId: true },
+    orderBy: { createdAt: "desc" },
+    take: REF_SEARCH_CAP,
+  });
+  return [...new Set(rows.map((r) => r.orderId))];
+}
+
+async function baseWhere(ctx: Ctx, f: Omit<OrderFilters, "tab" | "page">): Promise<Prisma.OrderWhereInput> {
   const q = f.q?.trim();
+  const refIds = await referenceOrderIds(ctx, q);
   return {
     ...companyFilter(ctx),
     ...(f.storeIds?.length ? { storeId: { in: f.storeIds } } : f.storeId ? { storeId: f.storeId } : {}),
@@ -62,6 +89,8 @@ function baseWhere(ctx: Ctx, f: Omit<OrderFilters, "tab" | "page">): Prisma.Orde
             { email: { contains: q, mode: "insensitive" } },
             { phone: { contains: q.replace(/\s+/g, "") } },
             { lines: { some: { sku: { contains: q, mode: "insensitive" } } } },
+            // The id the warehouse knows it by (e.g. `M-M1001`, a renamed reference): only in „Пратки“ before.
+            ...(refIds.length ? [{ id: { in: refIds } }] : []),
           ],
         }
       : {}),
@@ -97,7 +126,7 @@ async function tabWhere(accountId: string, tab: OrderTab, q?: string): Promise<P
 
 export async function listOrders(ctx: Ctx, f: OrderFilters) {
   const db = accountDb(ctx.accountId);
-  const where = { ...baseWhere(ctx, f), ...(await tabWhere(ctx.accountId, f.tab, f.q)) };
+  const where = { ...(await baseWhere(ctx, f)), ...(await tabWhere(ctx.accountId, f.tab, f.q)) };
   const page = Math.max(1, f.page ?? 1);
   const [rows, total] = await Promise.all([
     db.order.findMany({
@@ -208,15 +237,16 @@ export async function listOrders(ctx: Ctx, f: OrderFilters) {
 /** Counts per tab for the same filters (each tab number links to its list). */
 export async function orderTabCounts(ctx: Ctx, f: Omit<OrderFilters, "tab" | "page">) {
   const db = accountDb(ctx.accountId);
+  const base = await baseWhere(ctx, f);
   const grouped = await db.order.groupBy({
     by: ["status"],
-    where: baseWhere(ctx, f),
+    where: base,
     _count: { _all: true },
   });
   const byStatus = new Map(grouped.map((g) => [g.status, g._count._all]));
   const [issues, awaitingTag] = await Promise.all([
-    db.order.count({ where: { ...baseWhere(ctx, f), ...(await tabWhere(ctx.accountId, "issues")) } }),
-    db.order.count({ where: { ...baseWhere(ctx, f), ...awaitingTagWhere(f.q) } }),
+    db.order.count({ where: { ...base, ...(await tabWhere(ctx.accountId, "issues")) } }),
+    db.order.count({ where: { ...base, ...awaitingTagWhere(f.q) } }),
   ]);
   const sum = (s: readonly CrmOrderStatus[] | null) =>
     s
@@ -341,7 +371,7 @@ export async function orderNeighbours(
   });
   if (!cur) return { newer: null, older: null };
   const base: Prisma.OrderWhereInput = list
-    ? { ...baseWhere(ctx, list), ...(await tabWhere(ctx.accountId, list.tab, list.q)) }
+    ? { ...(await baseWhere(ctx, list)), ...(await tabWhere(ctx.accountId, list.tab, list.q)) }
     : { ...companyFilter(ctx), status: { notIn: ["CANCELLED", "FULFILLED_EXTERNALLY", "AWAITING_TAG"] } };
   const [newer, older] = await Promise.all([
     db.order.findFirst({
