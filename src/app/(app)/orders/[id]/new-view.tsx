@@ -340,7 +340,12 @@ export async function NewOrderView({
       <StuckCaseBanner accountId={ctx.accountId} orderId={order.id} />
       <CourierLine accountId={ctx.accountId} orderId={order.id} />
       <ReplacementBlock actor={actorFrom(ctx)} orderId={order.id} canSend={can(ctx.role, "orders.fulfill")} />
-      <ManualLinkBlock accountId={ctx.accountId} order={order} canLink={can(ctx.role, "orders.fulfill")} />
+      <ManualLinkBlock
+        actor={actorFrom(ctx)}
+        order={order}
+        canLink={can(ctx.role, "orders.fulfill")}
+        manuals={data.manuals}
+      />
       {order.alerts.some((a) => a.status !== "RESOLVED") && can(ctx.role, "orders.review") && (
         <TasksRecheck orderId={order.id} />
       )}

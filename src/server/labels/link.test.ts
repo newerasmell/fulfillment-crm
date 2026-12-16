@@ -135,7 +135,7 @@ describe("attach a manual shipment to its Shopify order", () => {
     expect((await db.alert.findUniqueOrThrow({ where: { id: task.id } })).status).toBe("RESOLVED");
     expect((await db.alert.findUniqueOrThrow({ where: { id: unrelated.id } })).status).not.toBe("RESOLVED");
     expect((await db.alert.findUniqueOrThrow({ where: { id: zoe.id } })).status).toBe("RESOLVED");
-    expect(await attachedTo(g.accountId, manual.id)).toMatchObject({ id: order.id, number: order.number });
+    expect(await attachedTo(g.owner, manual.id)).toMatchObject({ id: order.id, number: order.number });
     expect(
       await db.auditLog.count({
         where: { accountId: g.accountId, action: "manual.link", entityId: order.id },
@@ -285,7 +285,7 @@ describe("attach a manual shipment to its Shopify order", () => {
     await linkManualToShopifyOrder(g.owner, { manualOrderId: manual.id, shopifyOrderId: order.id });
     expect((await db.fulfillment.findUniqueOrThrow({ where: { id: f.id } })).orderId).toBe(order.id);
     expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe("SHIPPED");
-    expect(await attachedTo(g.accountId, manual.id)).toMatchObject({ id: order.id });
+    expect(await attachedTo(g.owner, manual.id)).toMatchObject({ id: order.id });
   });
 
   // Owner report 2026-12-15: the Shopify order's euShipments parcel ended "Damaged shipment" (EXCEPTION, „Проблем“),

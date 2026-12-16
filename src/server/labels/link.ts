@@ -10,6 +10,9 @@ import { loadStatusTable } from "@/server/eushipments/statuses";
 import { settleAfterWarehouseCancel } from "@/server/override/settle-after-cancel";
 import { REPLACED_BY_MANUAL_SOURCE, transition } from "@/server/pipeline";
 import type { ScopedActor } from "@/server/stores";
+import type { Prisma } from "@/generated/prisma/client";
+import { normaliseShopifyRef, shopifyRefTag } from "@/lib/shopify-ref";
+import { companiesWithShopifyNumber, sameLine, sameLineCompanyIds } from "./same-line";
 
 /**
  * „Прикачи към поръчка от Shopify“ (owner request 2026-11-24, optional): a manual shipment sent for a Shopify order
@@ -27,6 +30,12 @@ import type { ScopedActor } from "@/server/stores";
  * them: pipeline isReplacedByManualShipment — never reactivated or followed again), their exception tasks close, and
  * the order follows the manual shipment. Shopify: the manual shipment's FULFIL adopts the old Shopify fulfillment and
  * its TRACKING row puts the new number on it (fulfill/writeback.ts) — no second fulfillment, no cancel in between.
+ *
+ * Another company of the same product line (owner report 2026-12-16): a manual shipment sent from company B's warehouse
+ * for a Shopify order of company A of the SAME line (Company.lineId — routing offers that warehouse as "another
+ * company's warehouse") may be attached to it when the actor's scope covers both companies. The shipment then belongs
+ * to company A's order exactly like a Shopify order routed to B's warehouse (warehouse cases follow the connection's
+ * company; COD, reports and invoices the order's). A different line stays `other_company`.
  */
 
 /** Outbox states of a write still on its way or unknown (a shipment may exist or come). */
@@ -60,7 +69,11 @@ const OLD_SHIPMENT_TASKS = [
 /** Shopify accepts tracking for the usual write-back only this long after shipping (fulfill/writeback.ts). */
 const WRITE_BACK_DAYS = 14;
 
-/** Shopify orders of the manual order's company matching a typed number (for the search box). */
+/**
+ * Shopify orders matching a typed number for the search box: of the manual order's company first, then of the other
+ * companies of its product line in the actor's scope (each named). Another company's order is left out when the
+ * manual's own company has a Shopify order with that same number (two companies with #1001: no cross match).
+ */
 export async function findShopifyOrdersToLink(actor: ScopedActor, manualOrderId: string, q: string) {
   assertCan(actor.role, "orders.fulfill");
   const db = accountDb(actor.accountId);
@@ -71,18 +84,57 @@ export async function findShopifyOrdersToLink(actor: ScopedActor, manualOrderId:
   if (!manual) throw new DomainError("not_found");
   const query = q.trim().replace(/^#/, "");
   if (query.length < 2) return [];
-  return db.order.findMany({
+  const companies = await sameLineCompanyIds(asTx(db), manual.companyId, actor.companyScope);
+  const rows = await db.order.findMany({
     where: {
       source: "SHOPIFY",
-      companyId: manual.companyId,
+      companyId: { in: companies },
       number: { contains: query, mode: "insensitive" },
       ...scope(actor),
     },
-    select: { id: true, number: true, status: true, customerName: true, total: true, currency: true },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      customerName: true,
+      total: true,
+      currency: true,
+      companyId: true,
+      company: { select: { name: true } },
+    },
     orderBy: { placedAt: "desc" },
-    take: 10,
+    take: 30,
   });
+  const norm = (n: string) => normaliseShopifyRef(n);
+  const others = rows.filter((r) => r.companyId !== manual.companyId);
+  // The own company's Shopify orders carrying one of those numbers.
+  const ownNumbers = new Set(
+    others.length && manual.companyId
+      ? (
+          await db.order.findMany({
+            where: {
+              source: "SHOPIFY",
+              companyId: manual.companyId,
+              OR: others.flatMap((r) => [
+                { number: { equals: norm(r.number), mode: "insensitive" as const } },
+                { number: { equals: `#${norm(r.number)}`, mode: "insensitive" as const } },
+              ]),
+            },
+            select: { number: true },
+          })
+        ).map((o) => norm(o.number))
+      : [],
+  );
+  const own = rows.filter((r) => r.companyId === manual.companyId);
+  const cross = others.filter((r) => !ownNumbers.has(norm(r.number)));
+  return [...own, ...cross].slice(0, 10).map(({ company, companyId, ...o }) => ({
+    ...o,
+    /** Set only for another company of the line (the UI names it). */
+    otherCompany: companyId !== manual.companyId ? (company?.name ?? null) : null,
+  }));
 }
+
+const asTx = (db: ReturnType<typeof accountDb>) => db as unknown as Prisma.TransactionClient;
 
 function scope(actor: ScopedActor) {
   return actor.companyScope ? { companyId: { in: actor.companyScope } } : {};
@@ -180,7 +232,11 @@ export async function linkManualToShopifyOrder(
       },
     });
     if (!order) throw new DomainError("not_found");
-    if (order.companyId !== manual.companyId) throw new DomainError("other_company");
+    // Another company only of the same product line (both in the actor's scope: the reads above are scoped).
+    // Another company of the same line is allowed (the person picked this order by id in the search, which shows its
+    // company); the "same number in both companies" filter of the search is not repeated here on purpose.
+    if (order.companyId !== manual.companyId && !(await sameLine(tx, order.companyId, manual.companyId)))
+      throw new DomainError("other_company");
     if (order.cancelledAt || ["VOIDED", "REFUNDED"].includes(order.shopifyFinancialStatus ?? ""))
       throw new DomainError("order_cancelled_in_shopify");
     // Cancelled in the CRM is final (the pipeline never reopens it): attach nothing to it.
@@ -457,10 +513,89 @@ export async function linkManualToShopifyOrder(
 }
 
 /** On the manual order page: the Shopify order its shipment was attached to (if any). */
-export async function attachedTo(accountId: string, manualOrderId: string) {
-  const m = await accountDb(accountId).manualShipment.findFirst({
+export async function attachedTo(
+  actor: ScopedActor,
+  manualOrderId: string,
+): Promise<{ id: string; number: string } | { outOfScope: true } | null> {
+  const m = await accountDb(actor.accountId).manualShipment.findFirst({
     where: { orderId: manualOrderId },
-    select: { fulfillment: { select: { orderId: true, order: { select: { id: true, number: true } } } } },
+    select: {
+      fulfillment: {
+        select: { orderId: true, order: { select: { id: true, number: true, companyId: true } } },
+      },
+    },
   });
-  return m?.fulfillment && m.fulfillment.orderId !== manualOrderId ? m.fulfillment.order : null;
+  if (!m?.fulfillment || m.fulfillment.orderId === manualOrderId) return null;
+  const { id, number, companyId } = m.fulfillment.order;
+  // Attached to an order of a company the member does not see (another company of the line): said, never named.
+  if (actor.companyScope && !actor.companyScope.includes(companyId ?? "")) return { outOfScope: true };
+  return { id, number };
+}
+
+/**
+ * On a Shopify order page (owner report 2026-12-16: the link used to show on the manual order only): the manual
+ * shipments sent for this order. `attached` — their shipment was attached here (the manual order is closed, its
+ * shipment now this order's); `pending` — manual orders (not cancelled) typed for this order's number (tag
+ * `shopify:<number>`) in its company or another company of its product line, in the actor's scope, not attached yet.
+ */
+export async function manualsSentFor(
+  actor: ScopedActor,
+  order: { id: string; number: string; source: string; companyId: string | null },
+) {
+  if (order.source !== "SHOPIFY") return { pending: [], attached: [] };
+  const db = accountDb(actor.accountId);
+  const companies = await sameLineCompanyIds(asTx(db), order.companyId, actor.companyScope);
+  const select = {
+    id: true,
+    number: true,
+    status: true,
+    companyId: true,
+    company: { select: { name: true } },
+  } as const;
+  const [pending, attached] = await Promise.all([
+    companies.length
+      ? db.order.findMany({
+          where: {
+            source: "MANUAL",
+            status: { not: "CANCELLED" },
+            companyId: { in: companies },
+            tags: { has: shopifyRefTag(order.number) },
+          },
+          select,
+          orderBy: { placedAt: "asc" },
+          take: 20,
+        })
+      : Promise.resolve([]),
+    db.order.findMany({
+      where: {
+        source: "MANUAL",
+        id: { not: order.id },
+        manualShipment: { fulfillment: { orderId: order.id } },
+        ...scope(actor),
+      },
+      select,
+      orderBy: { placedAt: "asc" },
+      take: 20,
+    }),
+  ]);
+  const shape = (o: (typeof pending)[number]) => ({
+    id: o.id,
+    number: o.number,
+    status: o.status,
+    otherCompany: o.companyId !== order.companyId ? (o.company?.name ?? null) : null,
+  });
+  const attachedIds = new Set(attached.map((o) => o.id));
+  // A manual of another company counts only when that company has no Shopify order of its own with this number (two
+  // companies with #1001: a manual of B tagged 1001 belongs to B's order, never to A's).
+  const otherCompanies = [
+    ...new Set(pending.map((o) => o.companyId).filter((c): c is string => !!c && c !== order.companyId)),
+  ];
+  const ownNumber = await companiesWithShopifyNumber(asTx(db), otherCompanies, order.number);
+  return {
+    pending: pending
+      .filter((o) => !attachedIds.has(o.id))
+      .filter((o) => o.companyId === order.companyId || !ownNumber.has(o.companyId ?? ""))
+      .map(shape),
+    attached: attached.map(shape),
+  };
 }

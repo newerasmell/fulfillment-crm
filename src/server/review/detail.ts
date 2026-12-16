@@ -8,6 +8,7 @@ import { previewVendorPayload, type Finding } from "@/server/checks";
 import { companyFilter, type CompanyScope } from "@/server/companies";
 import { accountDb } from "@/server/db/client";
 import { getOrder } from "@/server/orders";
+import { manualsSentFor } from "@/server/labels/link";
 import { nextSteps, REPLACED_BY_MANUAL_SOURCE, storedFingerprint } from "@/server/pipeline";
 import { STOCK_CONNECTION_TYPES, type RoutingDecision } from "@/server/routing";
 import type { ScopedActor } from "@/server/stores";
@@ -155,6 +156,9 @@ export async function getOrderReview(actor: ScopedActor, orderId: string) {
       })
     : [];
 
+  // A Shopify order: the manual shipments sent for it (attached here, or still to be attached from the manual order).
+  const manuals = await manualsSentFor(actor, order);
+
   // The exact body the routed warehouse would get (DESIGN principle 4), while nothing has been sent yet.
   const payloadConnection =
     check?.connectionId && PAYLOAD_PREVIEW_STATUSES.includes(order.status)
@@ -281,6 +285,7 @@ export async function getOrderReview(actor: ScopedActor, orderId: string) {
       trackingNumbers: f.trackingNumbers,
       replacedBy: replacedByOf(replacedMarkers.find((m) => m.fulfillmentId === f.id)?.payload),
     })),
+    manuals,
     timeline,
     session: session.length
       ? {
