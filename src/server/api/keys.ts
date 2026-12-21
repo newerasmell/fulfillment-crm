@@ -11,13 +11,19 @@ import type { ScopedActor } from "@/server/stores";
  *  - A key is 32 random bytes; only its SHA-256 is stored (a key is never shown again after creation, never logged).
  *  - Scopes: "stock:read" (GET /api/v1/stock…), "orders:read" (GET /api/v1/orders/…) and the one write,
  *    "orders:cancel" (POST /api/v1/orders/{number}/cancel — the support bot's auto-cancel of a not-yet-approved order,
- *    owner decision 2026-12-08). Only an OWNER may create a key with a write scope; such a key starts "crm_rw_".
+ *    owner decision 2026-12-08), and "requests:write" (POST /api/v1/requests — the support inbox files a replacement /
+ *    return request as a CRM task, owner decision 2026-12-21; it changes no order and sends nothing anywhere).
+ *  - Prefix: a key with ANY write scope starts "crm_rw_" (it writes something into the CRM), a read-only key
+ *    "crm_ro_". Only an OWNER may give "orders:cancel"; an OWNER or ADMIN may give "requests:write" (not a vendor or
+ *    Shopify write — it only opens a task for a person).
  *  - Revoked at once by an OWNER / ADMIN; revoked keys stay listed as history. Creation and revocation are audited.
  */
-export const API_SCOPES = ["stock:read", "orders:read", "orders:cancel"] as const;
+export const API_SCOPES = ["stock:read", "orders:read", "orders:cancel", "requests:write"] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
-/** Scopes that change something: only an OWNER may give them to a key. */
-export const WRITE_SCOPES: readonly ApiScope[] = ["orders:cancel"];
+/** Scopes that write something into the CRM: such a key starts "crm_rw_". */
+export const WRITE_SCOPES: readonly ApiScope[] = ["orders:cancel", "requests:write"];
+/** Scopes only an OWNER may give to a key (they change an order). */
+export const OWNER_ONLY_SCOPES: readonly ApiScope[] = ["orders:cancel"];
 const KEY_PREFIX = "crm_ro_";
 const WRITE_KEY_PREFIX = "crm_rw_";
 
@@ -33,8 +39,8 @@ export async function createApiKey(actor: ScopedActor, raw: z.input<typeof Creat
   assertCan(actor.role, "credentials.write");
   const input = CreateApiKeyInput.parse(raw);
   const writes = input.scopes.some((s) => WRITE_SCOPES.includes(s));
-  // ADMIN keeps creating read keys; a key that cancels orders is the owner's decision.
-  if (writes) assertCan(actor.role, "api.writeKeys");
+  // ADMIN keeps creating read keys (and inbox-request keys); a key that cancels orders is the owner's decision.
+  if (input.scopes.some((s) => OWNER_ONLY_SCOPES.includes(s))) assertCan(actor.role, "api.writeKeys");
   const prefix = writes ? WRITE_KEY_PREFIX : KEY_PREFIX;
   const key = `${prefix}${randomBytes(32).toString("base64url")}`;
   const row = await accountDb(actor.accountId).apiKey.create({
@@ -146,7 +152,28 @@ export function takeRateSlot(keyId: string, now: number = Date.now()) {
   return { ok: true as const, remaining: API_RATE_PER_MINUTE - hits.length };
 }
 
+/**
+ * POST /api/v1/requests: at most this many calls per key per sliding hour (on top of the per-minute limit), every
+ * authenticated call counted whatever its answer (a 404 too — no probing of order numbers and e-mails).
+ */
+export const REQUESTS_PER_HOUR = 30;
+const hourWindows = new Map<string, number[]>();
+
+/** Records a POST /requests call; returns how many are left this hour, or the seconds to wait. */
+export function takeRequestsHourSlot(keyId: string, now: number = Date.now()) {
+  const since = now - 3_600_000;
+  const hits = (hourWindows.get(keyId) ?? []).filter((t) => t > since);
+  if (hits.length >= REQUESTS_PER_HOUR) {
+    hourWindows.set(keyId, hits);
+    return { ok: false as const, retryAfter: Math.max(1, Math.ceil((hits[0]! + 3_600_000 - now) / 1000)) };
+  }
+  hits.push(now);
+  hourWindows.set(keyId, hits);
+  return { ok: true as const, remaining: REQUESTS_PER_HOUR - hits.length };
+}
+
 /** Tests only. */
 export function resetRateLimits() {
   windows.clear();
+  hourWindows.clear();
 }

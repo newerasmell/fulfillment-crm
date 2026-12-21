@@ -76,6 +76,9 @@ import {
   productOfWeightFinding,
 } from "@/server/countries/order-fixes";
 import { OpenInShopifyLink } from "@/components/ui/OpenInShopifyLink";
+import { InboxConversationLink } from "@/components/ui/InboxConversationLink";
+import { InboxRequestBody } from "@/components/ui/InboxRequestBody";
+import { INBOX_REQUEST_TASK_KINDS } from "@/server/api/inbox-request-kinds";
 
 /** Order detail (DESIGN.md screen 3, SPEC §6.1, P4-04): review an order and decide. */
 
@@ -305,6 +308,13 @@ export async function NewOrderView({
           orderGid={order.shopifyOrderGid}
           label={t("openInShopify")}
         />
+        {order.source === "SHOPIFY" && (
+          <InboxConversationLink
+            orderNumber={order.number}
+            label={t("inboxConversation")}
+            title={t("inboxConversationTitle")}
+          />
+        )}
         {order.shopifyOrderGid && can(ctx.role, "stores.sync") && <RefreshFromShopify orderId={order.id} />}
         {order.tags.map((tag) => (
           <span key={tag} className="rounded-full bg-hover px-2 py-0.5 text-xs">
@@ -352,9 +362,10 @@ export async function NewOrderView({
       {order.alerts
         .filter((a) => a.status !== "RESOLVED" && !(a.kind === CARRIER_TASK && heldCarriers.length > 0))
         .map((a) => (
-          <p key={a.id} role="status" className="m-0 rounded-lg bg-warn-bg px-3 py-2 text-warn">
+          <div key={a.id} role="status" className="m-0 rounded-lg bg-warn-bg px-3 py-2 text-warn">
             {a.title}
-          </p>
+            {INBOX_REQUEST_TASK_KINDS.includes(a.kind) && <InboxRequestBody body={a.body} />}
+          </div>
         ))}
 
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">

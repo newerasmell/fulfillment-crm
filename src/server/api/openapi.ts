@@ -1,10 +1,11 @@
 import { BOT_CANCEL_CAP_MAX, BOT_CANCEL_DEFAULTS, PREPAID_REFUSAL_TELEGRAM_NOTE } from "./bot-cancel";
-import { API_RATE_PER_MINUTE } from "./keys";
+import { API_RATE_PER_MINUTE, REQUESTS_PER_HOUR } from "./keys";
 import { STOCK_BATCH_MAX } from "./stock";
 
 /**
  * OpenAPI 3.1 description of the API (served at /api/v1/openapi.json; no secrets, no data). Read-only except the
- * support bot's auto-cancel (POST /orders/{number}/cancel, owner decision 2026-12-08).
+ * support bot's auto-cancel (POST /orders/{number}/cancel, owner decision 2026-12-08) and the support inbox's
+ * replacement / return requests (POST /requests, owner decision 2026-12-21: a CRM task only).
  */
 export function openApiDocument(baseUrl: string) {
   const err = (description: string) => ({
@@ -20,11 +21,12 @@ export function openApiDocument(baseUrl: string) {
     openapi: "3.1.0",
     info: {
       title: "Fulfillment CRM — support API",
-      version: "1.1.0",
+      version: "1.2.0",
       description:
         "Stock and order status for support tools, read-only — the one write is POST /orders/{number}/cancel (the " +
         "support bot's auto-cancel of a not-yet-approved order; scope orders:cancel; off until the owner turns it on; " +
-        "never refunds). No customer data in any answer. " +
+        "never refunds) — and POST /requests (the support inbox files a replacement / return request; scope " +
+        "requests:write; it only opens a CRM task for a person). No customer data in any answer. " +
         `Auth: "Authorization: Bearer <key>" or "X-API-Key: <key>". Limit: ${API_RATE_PER_MINUTE} requests/minute per key.`,
     },
     servers: [{ url: `${baseUrl}/api/v1` }],
@@ -254,13 +256,15 @@ export function openApiDocument(baseUrl: string) {
                           "ambiguous",
                           "prepaid",
                           "high_value",
+                          "inbox_request_open",
                           "hourly_burst",
                           "same_customer",
                           "shopify_failed",
                         ],
                         description:
                           "not_auto_cancellable: already_cancelled … prepaid, high_value (the order total is above the " +
-                          "owner's limit for its currency). auto_cancel_tripped: hourly_burst, same_customer, " +
+                          "owner's limit for its currency), inbox_request_open (an open replacement / return request " +
+                          "from POST /requests is on the order). auto_cancel_tripped: hourly_burst, same_customer, " +
                           "shopify_failed.",
                       },
                       telegram_note: {
@@ -281,6 +285,86 @@ export function openApiDocument(baseUrl: string) {
             "429": err(
               `daily_cap_reached (the account's daily limit of bot cancellations, 1–${BOT_CANCEL_CAP_MAX}, in the ` +
                 `account's time zone), or rate_limited (more than ${API_RATE_PER_MINUTE} requests/minute; Retry-After).`,
+            ),
+            "401": common["401"],
+            "403": common["403"],
+          },
+        },
+      },
+      "/requests": {
+        post: {
+          summary: "File a customer's replacement or return request as a CRM task (support inbox)",
+          description:
+            "Scope requests:write. Opens ONE task (WARNING) on the order for a person to review — nothing is sent to " +
+            "a warehouse or Shopify, nothing is refunded, the order's status does not change. email is required and " +
+            "must match the order's e-mail (compared on the server, case and spaces ignored, never returned): null or " +
+            "a mismatch answers 404 like an unknown number. order_number as in Shopify (# optional, exact); a number " +
+            "repeated across stores: the most recent order whose e-mail matches. ticket_url: https, host *.gorgias.com, " +
+            "in its normalised form. inbox_url: https on the CRM's configured inbox host (must be null when none is " +
+            "configured). An open task of the same kind for the order: 409 duplicate with its id and url; once a " +
+            `person resolves it, a new request is accepted. Limit: ${REQUESTS_PER_HOUR} calls per key per hour on this ` +
+            "endpoint (every call counted), on top of the per-minute limit.",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["order_number", "email", "kind", "reason", "ticket_url", "inbox_url", "agent"],
+                  properties: {
+                    order_number: { type: "string", maxLength: 41 },
+                    email: { type: ["string", "null"], maxLength: 200 },
+                    kind: { type: "string", enum: ["replacement", "return"] },
+                    reason: { type: "string", minLength: 1, maxLength: 1000 },
+                    ticket_url: { type: ["string", "null"], maxLength: 500 },
+                    inbox_url: { type: ["string", "null"], maxLength: 500 },
+                    agent: { type: ["string", "null"], maxLength: 100 },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            "201": {
+              description: "The task is open in the CRM.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["id", "url", "status"],
+                    properties: {
+                      id: { type: "string" },
+                      url: {
+                        type: "string",
+                        description: "The order's page in the CRM (its open tasks are listed there).",
+                      },
+                      status: { type: "string", enum: ["pending_review"] },
+                    },
+                  },
+                },
+              },
+            },
+            "400": err("Not a valid body: unknown / missing fields, a bad ticket_url or inbox_url."),
+            "404": err("No order with this number and e-mail (also when email is null)."),
+            "409": {
+              description: "An open request of this kind already exists for the order: its id and url.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      error: { type: "string", enum: ["duplicate"] },
+                      message: { type: "string" },
+                      id: { type: "string" },
+                      url: { type: "string" },
+                    },
+                  },
+                },
+              },
+            },
+            "429": err(
+              `More than ${API_RATE_PER_MINUTE} requests per minute, or ${REQUESTS_PER_HOUR} per hour on this endpoint, for this key (see Retry-After).`,
             ),
             "401": common["401"],
             "403": common["403"],

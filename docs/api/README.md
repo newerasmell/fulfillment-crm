@@ -3,14 +3,17 @@
 For outside tools that must **read** CRM data, first of all the support AI bot (Gorgias + n8n Cloud). Everything is
 read-only except one write: the bot's **auto-cancel** of a not-yet-approved order (`POST /orders/{number}/cancel`,
 scope `orders:cancel`, off until the owner turns it on — see [below](#auto-cancel-by-the-support-bot)). No answer
-carries customer data (name, address, phone, e-mail, payment).
+carries customer data (name, address, phone, e-mail, payment). The support inbox (a separate app over Gorgias) can also
+file a replacement / return request (`POST /requests`, scope `requests:write`): it only opens a task in the CRM.
 
 - **Base URL:** `https://<your CRM host>/api/v1` (production: the Render web service URL).
 - **OpenAPI 3.1:** `GET /api/v1/openapi.json` (public, describes the API only).
 - **Auth:** `Authorization: Bearer <key>` or `X-API-Key: <key>`. Keys are created and revoked in the CRM:
   Настройки → **API ключове** (OWNER / ADMIN). A key is shown once at creation; only its SHA-256 is stored. Each key
-  has its scopes: `stock:read`, `orders:read`, `orders:cancel` (the one write; only an OWNER can create such a key — it
-  starts `crm_rw_`, read keys `crm_ro_`). Revoking works at once.
+  has its scopes: `stock:read`, `orders:read`, `orders:cancel` (the auto-cancel; only an OWNER can create such a key)
+  and `requests:write` (the support inbox's [replacement / return requests](#replacement--return-requests-support-inbox);
+  OWNER or ADMIN). A key with any write scope (`orders:cancel` or `requests:write`) starts `crm_rw_` — it writes
+  something into the CRM — read-only keys `crm_ro_`. Revoking works at once.
 - **Limits:** 120 requests per minute per key (`429` + `Retry-After` above that); 30 failed logins per minute per
   client IP (the address Render's proxy saw, as the CRM login reads it: `TRUSTED_PROXY_HOPS`, default 1 — confirm it
   once against the web log's "login request" line; then `429` for a minute). A live key is never blocked by its
@@ -19,7 +22,7 @@ carries customer data (name, address, phone, e-mail, payment).
 - **Exact lookups:** SKUs and order numbers are matched exactly (case-insensitive); `%` and `_` are plain characters,
   never wildcards. Order numbers may contain letters, digits and `- . _ /` (`#` in front is optional).
 - **Errors:** `{"error": "...", "message": "..."}` with `400` (bad parameters), `401` (missing / unknown / revoked
-  key), `403` (key without this scope), `404` (no product / order), `409` (auto-cancel refused), `429` (limit), `500`.
+  key), `403` (key without this scope), `404` (no product / order), `409` (auto-cancel refused; an open request already exists), `429` (limit), `500`.
 
 ## Stock
 
@@ -139,7 +142,9 @@ outside the CRM) · `not_shopify` (not a Shopify order) · `ambiguous` (the numb
 e.g. in two stores — none is cancelled; `cancel` is `null`) · `prepaid` (owner change 2026-12-09: an order paid in
 advance is **never** auto-cancelled — a person cancels it and refunds the money in Shopify) · `high_value` (the order
 total is above the owner's limit for its currency — see [Circuit breaker](#circuit-breaker); does not turn the feature
-off). For every other reason
+off) · `inbox_request_open` (owner decision 2026-12-21: an open replacement / return request from the support inbox —
+[`POST /requests`](#replacement--return-requests-support-inbox) — is on the order; a person decides first. Once that
+task is resolved it no longer blocks). For every other reason
 `cancel` describes exactly the order that was refused. A refusal writes nothing: no task, no cap used.
 
 `prepaid` = any money was received for the order: the CRM's payment method is PREPAID (not cash on delivery — the
@@ -206,6 +211,68 @@ and the cancel is in the audit log. In Shopify (store mode
 „Записване в Shopify“ LIVE): the order is cancelled, the ticket link goes into the cancel's staff note and is appended
 as a line to the order note (the customer's note is kept; never twice), and the tags `cancelled-by-gorgias-bot` and
 `human-check-gorgias-ticket` are added (Shopify's API cannot write timeline comments).
+
+## Replacement / return requests (support inbox)
+
+Owner decision 2026-12-21. The support inbox (a separate app over Gorgias) files a customer's replacement or return
+request; a person in the CRM reviews and decides. **The only effect is one task in the CRM** — nothing is sent to a
+warehouse or Shopify, nothing is refunded, the order's status does not change.
+
+`POST /requests` with a JSON body (exactly these fields, no others):
+
+```json
+{
+  "order_number": "1001",
+  "email": "<the order's e-mail>",
+  "kind": "replacement",
+  "reason": "The bottle arrived broken.",
+  "ticket_url": "https://<account>.gorgias.com/app/ticket/<id>",
+  "inbox_url": "https://inbox.example.com/conversations/<id>",
+  "agent": "<agent name>"
+}
+```
+
+- `order_number`: as in Shopify (`#` optional), exact like `GET /orders/{number}`. A number repeated across stores: the
+  most recent order whose e-mail matches.
+- `email` (string or `null`): **required to match** the order's e-mail (compared on the server, case and spaces
+  ignored, never returned). `null` or a mismatch is a `404` — the same as an unknown number, so order numbers cannot be
+  probed.
+- `kind`: `replacement` | `return`. `reason`: 1–1000 characters (plain text: control characters become spaces).
+  `agent` (string or `null`): ≤ 100, one line.
+- `ticket_url` (string or `null`): `https`, host ending with `.gorgias.com`, the same rules as the auto-cancel's
+  `ticket_url` (normalised form, no user / port / spaces).
+- `inbox_url` (string or `null`): `https` on exactly the host of the CRM's `INBOX_BASE_URL` environment variable
+  (no user / password / spaces), given exactly in its normalised form (what `new URL(x).href` gives back) — like
+  `ticket_url`, it is stored and linked exactly as given. When `INBOX_BASE_URL` is not set, `inbox_url` must be
+  `null`. Anything else is a `400`.
+- Key scope `requests:write` (else `403`); an OWNER or ADMIN creates the key (Настройки → API ключове → „Заявки за
+  замяна / връщане“). `orders:cancel` is unaffected.
+- **Limit:** besides the 120 / minute per key, at most **30 calls per key per hour** on this endpoint — every
+  authenticated call counts, whatever its answer — a `400` or `404` too (`429` + `Retry-After`). Counted in the web process's memory like the
+  per-minute limit (restarts with a deploy).
+
+Answers:
+
+| HTTP | body | meaning |
+| --- | --- | --- |
+| `201` | `{"id": "…", "url": "https://<CRM host>/orders/<id>", "status": "pending_review"}` | the task is open; `url` is the order's page in the CRM, where its open tasks are listed (a bare path when the CRM has no `APP_URL` / `RENDER_EXTERNAL_URL`) |
+| `409` | `{"error": "duplicate", "message": "…", "id": "…", "url": "…"}` | an open (not resolved) task of the same kind already exists for this order — nothing changed; once a person resolves it, a new request is accepted. `replacement` and `return` are separate |
+| `404` | `{"error": "not_found", "message": "…"}` | no order with this number **and** e-mail (also for `email: null`) |
+| `400` | `{"error": "bad_request", "message": "…"}` | not a valid body: unknown or missing fields, bad `ticket_url` / `inbox_url` |
+
+In the CRM: ONE task (WARNING) „Заявка от inbox: замяна на <номер>“ / „Заявка от inbox: връщане на <номер>“ (the
+number without `#`, kind `inbox_request_replacement` / `inbox_request_return`) on the order, its text holding the
+reason, the agent and the links (shown under the task's title on the order page and in Сигнали и задачи, as plain
+text; only the ticket / inbox lines the CRM wrote itself become links, after their check passes again — the reason is
+never linkified); the audit log gets `order.inbox_request` (actor: the API key, no user). **While such a task is open,
+the bot's auto-cancel refuses the order** (`409 not_auto_cancellable`, reason `inbox_request_open`). No answer carries
+customer data.
+
+**Link back to the inbox.** When `INBOX_BASE_URL` is set (e.g. `https://inbox.example.com` — the real host is set only
+in Render's environment), every Shopify order page shows „Разговор в inbox ↗“ to
+`${INBOX_BASE_URL}/go/order/<number without #>` (new tab), and so does each inbox-request task in Сигнали и задачи.
+Unset: no link. `INBOX_BASE_URL` must point only at the owner-controlled inbox: order numbers are sent there in the
+link.
 
 ## n8n
 

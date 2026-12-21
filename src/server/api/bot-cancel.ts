@@ -3,6 +3,7 @@ import type { CrmOrderStatus, OutboundStatus, Prisma } from "@/generated/prisma/
 import { safeTimeZone, zonedDay, zonedDayStart } from "@/lib/tz";
 import { DomainError } from "@/server/accounts";
 import { recordAudit } from "@/server/audit";
+import { INBOX_REQUEST_TASK_KINDS } from "./inbox-request-kinds";
 import { assertCan } from "@/server/auth/rbac";
 import { accountDb, withAccountTransaction } from "@/server/db/client";
 import { BOT_CANCEL_FROM, transition } from "@/server/pipeline";
@@ -510,7 +511,9 @@ export type RefusalReason =
   | "ambiguous"
   | "prepaid"
   /** The order total is above the owner's per-currency limit (no trip). */
-  | "high_value";
+  | "high_value"
+  /** A replacement / return request from the support inbox is open on the order (a person decides first). */
+  | "inbox_request_open";
 
 export type ShopifySide = "pending" | "done" | "dry_run" | "not_sent" | "failed";
 
@@ -633,6 +636,20 @@ export async function employeeWorkedOn(tx: Tx, accountId: string, orderId: strin
   return false;
 }
 
+/** An open (not resolved) replacement / return task from the support inbox on this order. */
+export async function openInboxRequest(tx: Tx, accountId: string, orderId: string) {
+  const n = await tx.alert.count({
+    where: {
+      accountId,
+      entityType: "Order",
+      entityId: orderId,
+      kind: { in: [...INBOX_REQUEST_TASK_KINDS] },
+      status: { not: "RESOLVED" },
+    },
+  });
+  return n > 0;
+}
+
 /** The start of today (the account's time zone): the daily cap counts bot cancels since then. */
 export const capDayStart = (now: Date, timezone: string) => zonedDayStart(zonedDay(now, timezone), timezone);
 
@@ -739,6 +756,8 @@ export async function botCancelOrder(
     });
     if (refusal) return refuse(refusal);
     if (await employeeWorkedOn(tx, accountId, order.id)) return refuse("employee_working");
+    // Owner decision 2026-12-21: an open inbox request (replacement / return) means a person must look first.
+    if (await openInboxRequest(tx, accountId, order.id)) return refuse("inbox_request_open");
     // Owner change 2026-12-09: money was taken — a person cancels and refunds it, never the bot. Nothing is written.
     if (paid) return refuse("prepaid");
     // Owner decision 2026-12-09: above the per-currency limit a person decides (no trip; a currency without a limit

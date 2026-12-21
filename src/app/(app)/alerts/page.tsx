@@ -5,6 +5,9 @@ import { tdCls, thCls } from "@/components/ui/form";
 import { ALERT_CATEGORIES, alertCounts, listOpenAlerts, type AlertCategory } from "@/server/alerts";
 import { can } from "@/server/auth/rbac";
 import { actorFrom, requireAccountContext } from "@/server/auth/session";
+import { InboxConversationLink } from "@/components/ui/InboxConversationLink";
+import { InboxRequestBody } from "@/components/ui/InboxRequestBody";
+import { INBOX_REQUEST_TASK_KINDS } from "@/server/api/inbox-request-kinds";
 import { AlertActions } from "./actions";
 
 type Search = Record<string, string | string[] | undefined>;
@@ -83,7 +86,24 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
                       </span>
                       {a.isTask && <span className="ml-2 text-xs text-muted">{t("task")}</span>}
                     </td>
-                    <td className={tdCls}>{a.title}</td>
+                    <td className={tdCls}>
+                      {a.title}
+                      {INBOX_REQUEST_TASK_KINDS.includes(a.kind) && (
+                        <>
+                          {a.order && (
+                            <>
+                              {" "}
+                              <InboxConversationLink
+                                orderNumber={a.order.number}
+                                label={t("inboxConversation")}
+                                title={t("inboxConversationTitle")}
+                              />
+                            </>
+                          )}
+                          <InboxRequestBody body={a.body} />
+                        </>
+                      )}
+                    </td>
                     <td className={tdCls}>{t(`category.${a.category}`)}</td>
                     <td className={tdCls}>
                       {a.order ? (
