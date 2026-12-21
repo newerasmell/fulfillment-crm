@@ -7,14 +7,18 @@ import { ConfirmButton } from "@/components/ui/ConfirmButton";
 import { buttonCls, ghostButtonCls, inputCls, labelCls } from "@/components/ui/form";
 
 const READ_SCOPES = ["stock:read", "orders:read"] as const;
+/** Opens replacement / return tasks (the support inbox): OWNER and ADMIN, never ticked by default. */
+const REQUEST_SCOPES = ["requests:write"] as const;
 /** Cancels orders (the support bot's auto-cancel): offered to an OWNER only, never ticked by default. */
 const WRITE_SCOPES = ["orders:cancel"] as const;
-type Scope = (typeof READ_SCOPES)[number] | (typeof WRITE_SCOPES)[number];
+type Scope = (typeof READ_SCOPES)[number] | (typeof REQUEST_SCOPES)[number] | (typeof WRITE_SCOPES)[number];
 
 /** A new key: shown ONCE here (to paste into the tool's secure field), never again. */
 export function CreateApiKeyForm({ owner }: { owner: boolean }) {
   const t = useTranslations("apiKeys");
-  const SCOPES: readonly Scope[] = owner ? [...READ_SCOPES, ...WRITE_SCOPES] : READ_SCOPES;
+  const SCOPES: readonly Scope[] = owner
+    ? [...READ_SCOPES, ...REQUEST_SCOPES, ...WRITE_SCOPES]
+    : [...READ_SCOPES, ...REQUEST_SCOPES];
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>([...READ_SCOPES]);
   const [key, setKey] = useState<string | null>(null);

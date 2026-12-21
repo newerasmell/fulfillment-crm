@@ -592,6 +592,8 @@
     },
     "codCollectable": "(to the warehouse: {amount} {currency})",
     "openInShopify": "Open the order in Shopify (new tab)",
+    "inboxConversation": "Inbox conversation ↗",
+    "inboxConversationTitle": "Open the customer conversation in the inbox (new tab)",
     "deliveryOffice": {
       "title": "Delivery",
       "mode": {
@@ -1864,6 +1866,8 @@
     }
   },
   "alerts": {
+    "inboxConversation": "Inbox conversation ↗",
+    "inboxConversationTitle": "Open the customer conversation in the inbox (new tab)",
     "title": "Alerts and tasks",
     "subtitle": "Everything open in one place: blocked, uncertain, stuck, submit failures, Shopify changes, import failures.",
     "filters": "Filters",
@@ -4532,7 +4536,7 @@
   },
   "apiKeys": {
     "title": "API keys",
-    "intro": "Keys for outside tools (e.g. the support AI bot in Gorgias / n8n): stock and order status, read-only. The only write is the \"Cancel orders\" access (owner only): the bot may cancel a not-yet-approved order when auto-cancel is turned on below. No customer data in the answers. A key is shown once — enter it straight into the tool's secure field.",
+    "intro": "Keys for outside tools (e.g. the support AI bot in Gorgias / n8n): stock and order status, read-only. The only write is the \"Cancel orders\" access (owner only): the bot may cancel a not-yet-approved order when auto-cancel is turned on below. The \"Replacement / return requests\" access (owner or admin) lets the support inbox open a replacement or return task on an order — nothing is sent to a warehouse or Shopify. No customer data in the answers. A key is shown once — enter it straight into the tool's secure field.",
     "docs": "API description (OpenAPI):",
     "empty": "No keys yet.",
     "name": "Name",
@@ -4555,7 +4559,8 @@
     "scope": {
       "stock_read": "Stock",
       "orders_read": "Orders",
-      "orders_cancel": "Cancel orders"
+      "orders_cancel": "Cancel orders",
+      "requests_write": "Replacement / return requests"
     },
     "error": {
       "invalid": "Enter a name (at least 2 characters) and pick at least one access.",

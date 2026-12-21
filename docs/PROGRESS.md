@@ -1143,6 +1143,32 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   form warning, live-shipment warning cross-company, list search by externalId and vendorReference); link.test.ts
   attachedTo now takes the actor.
 
+- 2026-12-21 Support inbox: replacement / return requests + link back (owner approval 2026-12-21; BACKLOG P10-11).
+  `POST /api/v1/requests` (scope `requests:write`, src/server/api/requests.ts, route src/app/api/v1/requests) opens ONE
+  WARNING task (`inbox_request_replacement` / `inbox_request_return`, entity the Order, title „Заявка от inbox: замяна
+  на <номер>“ / „… връщане на <номер>“, number without `#` like the bot-cancel task) with reason, agent and links —
+  nothing goes to a warehouse or Shopify, no status change; audit `order.inbox_request` with the API key as actor (no
+  userId). While such a task is open the bot's auto-cancel refuses the order with the new reason
+  `inbox_request_open` (bot-cancel.ts openInboxRequest, checked after employeeWorkedOn; a resolved task no longer
+  blocks). The task's text (reason, agent, links) is shown under its title on both order designs and in Сигнали и
+  задачи (components/ui/InboxRequestBody.tsx, plain text, whitespace-pre-line): the body keeps the reason as its LAST
+  line so the links are read back only from the lines the CRM wrote before it, and each is a link only if it passes
+  isGorgiasTicketUrl / the inbox-host check again at render — the reason is never linkified. Strict Zod body; the e-mail must
+  match (null / mismatch / unknown number = the same 404); lookup = findOrderByNumberAndEmail (newest matching order).
+  ticket_url reuses the auto-cancel's isGorgiasTicketUrl; inbox_url (in its normalised form, like ticket_url) must be https on exactly the host of the new
+  optional env `INBOX_BASE_URL` (src/lib/inbox.ts; unset → inbox_url must be null; there is no central env schema in
+  the repo, so the var is parsed with Zod there and documented in .env.example). Duplicate = an open task of the same
+  kind on the order → 409 with its id/url, checked under an advisory lock per order+kind (two calls at once: one
+  task); resolving it allows a new request. Answer url = `${APP_URL || RENDER_EXTERNAL_URL}/orders/<id>` (the order
+  page lists its open tasks; same base as the alert notifications), a bare path without either. Limit: the existing
+  120/min plus 30 per key per sliding hour on this endpoint, every authenticated call counted, a 400 / 404 too (in memory, like the
+  per-minute one). Prefix decision: a key with ANY write scope (orders:cancel or requests:write) starts `crm_rw_`
+  (it writes into the CRM); `orders:cancel` stays OWNER-only (OWNER_ONLY_SCOPES), `requests:write` OWNER or ADMIN
+  (the API keys form offers it to both). The order page (both designs, Shopify orders) and inbox-request rows in
+  Сигнали и задачи show „Разговор в inbox ↗“ → `${INBOX_BASE_URL}/go/order/<number without #>` (new tab,
+  noopener noreferrer), hidden when unset; bg + en keys. No migration. Docs: docs/api/README.md (new section),
+  openapi.ts (1.2.0). Tests: src/server/api/requests.test.ts, src/lib/inbox.test.ts.
+
 ## Open questions
 See SPEC.md §11.
 - For GATE P3-G1 (ask euShipments): (1) which endpoint returns a product's stored barcode (get-products has none) —

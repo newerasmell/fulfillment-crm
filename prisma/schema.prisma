@@ -3177,7 +3177,8 @@ model ApiKey {
   /// First characters of the key, to recognise it in the list (never enough to use it).
   prefix      String
   keyHash     String    @unique
-  /// What the key may do: "stock:read", "orders:read", "orders:cancel" (the support bot's auto-cancel; OWNER only).
+  /// What the key may do: "stock:read", "orders:read", "orders:cancel" (the support bot's auto-cancel; OWNER only),
+  /// "requests:write" (the support inbox's replacement / return requests — a CRM task only; OWNER or ADMIN).
   scopes      String[]
   createdById String?
   createdAt   DateTime  @default(now())
