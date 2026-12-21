@@ -1168,6 +1168,12 @@ Phase 0 — Foundation (tasks done; waiting for GATE P0-G1)
   Сигнали и задачи show „Разговор в inbox ↗“ → `${INBOX_BASE_URL}/go/order/<number without #>` (new tab,
   noopener noreferrer), hidden when unset; bg + en keys. No migration. Docs: docs/api/README.md (new section),
   openapi.ts (1.2.0). Tests: src/server/api/requests.test.ts, src/lib/inbox.test.ts.
+- 2026-12-21 Local demo data (owner request 2026-12-21, for a colleague's local copy): `pnpm demo:seed`
+  (tools/demo-seed.ts) fills the LOCAL dev DB with the same synthetic data as the e2e suite: group „Демо фирма“
+  (demo@example.com / demo-password-not-secret, TOTP key printed) with the synthetic Shopify orders, FHB and
+  euShipments mirrors and fulfil data, plus every e2e seed group, the demo user OWNER in each (account switcher).
+  Refuses unless DATABASE_URL is localhost/127.0.0.1/::1/db, NODE_ENV is not production, no RENDER env, and every
+  existing user has an @example.com e-mail; a second run is a no-op. No migration, no app code change.
 
 ## Open questions
 See SPEC.md §11.
