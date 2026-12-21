@@ -26,7 +26,8 @@
     "docs:refresh": "bash tools/fetch_specs.sh",
     "postinstall": "prisma generate",
     "owner:create": "tsx tools/create-owner.ts",
-    "render:validate": "tsx tools/validate-render.ts"
+    "render:validate": "tsx tools/validate-render.ts",
+    "demo:seed": "tsx tools/demo-seed.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "2.2.2",
